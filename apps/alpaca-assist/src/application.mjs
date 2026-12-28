@@ -1,102 +1,61 @@
-import { assistOperation, ToolError } from '@red-cup-engineering/assist/tools';
-import { createInvitedGoogleLogin } from '@red-cup-engineering/assist/web/invited-google';
-import { createInvitedAssistHost } from '@red-cup-engineering/assist/web/invited-host';
-import { createTufteApplication, tuftePage } from '@red-cup-engineering/tufte/application';
-import { openProductionAlpacaBrokerage } from '@red-cup-engineering/alpaca-engine';
-import { alpacaAssistAccount } from '@red-cup-engineering/alpaca-engine/assist-account';
+import { createFinancialAssist } from '@red-cup-engineering/assist/web/financial';
+import { observeConnectedAlpaca, alpacaReadScopes } from '@red-cup-engineering/alpaca-engine/principal-account-read';
 
-export const ALPACA_ASSIST_ORIGIN = 'https://alpaca.assist.561.group';
-const empty = { type: 'object', properties: {}, additionalProperties: false };
-const intentInput = { type: 'object', required: ['intentReference'], additionalProperties: false,
-  properties: { intentReference: { type: 'string', minLength: 1, maxLength: 512 } } };
-const answer = data => ({ data, observations: [] });
-const accountFor = (brokerage, context) => alpacaAssistAccount({ brokerage, principal: context.principal });
-async function useAccount(brokerage, context, action, input) {
-  try { return await accountFor(brokerage, context)[action](input); }
-  catch (error) {
-    if (error.code === 'ENOENT') throw new ToolError('No current account authority is connected to your identity.', 'missing_scope');
-    throw error;
-  }
+const amount = value => {
+  if (typeof value !== 'string' || !/^-?\d+(\.\d+)?$/u.test(value) || !Number.isFinite(Number(value)))
+    throw new TypeError('Expected Alpaca decimal text');
+  return value;
+};
+
+function remaining(order) {
+  if (order.qty == null) return 'Notional $' + amount(order.notional);
+  const qty = amount(order.qty), filled = amount(order.filled_qty);
+  const scale = Math.max(...[qty, filled].map(v => v.split('.')[1]?.length ?? 0));
+  const units = v => BigInt(v.split('.')[0] + (v.split('.')[1] ?? '').padEnd(scale, '0'));
+  const delta = units(qty) - units(filled);
+  if (delta < 0n) throw new TypeError('Invalid remaining quantity');
+  const result = delta.toString().padStart(scale + 1, '0');
+  return scale ? result.slice(0, -scale) + '.' + result.slice(-scale) : result;
 }
 
-export function alpacaAssistTools(brokerage) {
-  return [
-    assistOperation({ id: 'alpaca_connection', description: 'Read whether the signed-in person has an account authority binding. This grants no trading authority.',
-      parameters: empty, effects: ['private-data-read'], handler: async context => answer(await accountFor(brokerage, context).connection()) }),
-    assistOperation({ id: 'alpaca_account', description: 'Read and record this person’s authorized Alpaca account and current positions through the consolidated engine.',
-      parameters: empty, effects: ['network-read', 'private-observation-write'], handler: async context => {
-        const receipt = await useAccount(brokerage, context, 'observe');
-        const account = receipt.account.payload;
-        return { data: { observedAt: receipt.observedAt, venue: receipt.venue, receipt: receipt.id, observation: receipt.observation,
-          account: { status: account.status, currency: account.currency, cash: account.cash, equity: account.equity,
-            buyingPower: account.buying_power, tradingBlocked: account.trading_blocked === true },
-          positions: receipt.positions.payload.slice(0, 50).map(position => ({ symbol: position.symbol,
-            quantity: position.qty, marketValue: position.market_value, unrealizedPnl: position.unrealized_pl })),
-          positionCount: receipt.positions.payload.length },
-          observations: [{ type: receipt.type, id: receipt.id, observedAt: receipt.observedAt, orderEffect: false }] };
-      } }),
-    ...['readiness', 'execute'].map(action => assistOperation({ id: `alpaca_${action}_intent`,
-      description: action === 'readiness' ? 'Check one recorded order intent against this person’s current contract and authority. No order is submitted.'
-        : 'Execute and reconcile one recorded order intent under this person’s existing brokerage authority. This may place a real order; it accepts no new symbol, amount, venue or credential.',
-      parameters: intentInput, effects: action === 'readiness' ? ['private-data-read'] : ['network-write', 'private-observation-write'],
-      handler: async (context, input) => answer(await useAccount(brokerage, context, action, input)) })),
-  ];
-}
+export const alpaca = {
+  id: 'alpaca', name: 'Alpaca', scopes: alpacaReadScopes,
+  origins: ['https://paper-api.alpaca.markets', 'https://api.alpaca.markets'],
+  help: 'https://docs.alpaca.markets/us/docs/authentication',
+  hint: 'Use the Trading API key pair for the selected account. Paper and live accounts have different keys.',
+  fields: [
+    { name: 'environment', label: 'Account environment', options: ['paper', 'live'] },
+    { name: 'apiKeyId', label: 'API key ID' },
+    { name: 'apiSecret', label: 'Secret key', type: 'password' },
+  ],
+  parse({ environment, apiKeyId, apiSecret }) {
+    if (!['live', 'paper'].includes(environment) || ![apiKeyId, apiSecret].every(v =>
+      typeof v === 'string' && /^[!-~]{8,128}$/u.test(v))) throw new TypeError('Invalid Trading API key pair');
+    return { environment, apiKeyId, apiSecret };
+  },
+  async read(context) {
+    const { account, positions, orders, fills } = await observeConnectedAlpaca(context);
+    if (account.currency !== 'USD') throw new TypeError('Expected USD account');
+    const alerts = [];
+    if (account.trading_blocked || account.account_blocked || account.trade_suspended_by_user)
+      alerts.push('Alpaca reports a restriction on trading or account access.');
+    if (account.status !== 'ACTIVE') alerts.push('Account status · ' + account.status);
+    if (Number(account.cash) < 0) alerts.push('Negative cash balance. Check margin and unsettled activity.');
+    if (Number(account.maintenance_margin) > 0 && Number(account.equity) <= Number(account.maintenance_margin))
+      alerts.push('Equity is at or below maintenance margin. Review your account with Alpaca.');
+    return {
+      environment: context.secret.environment, account: account.id, label: 'Account ending ' + account.id.slice(-4),
+      cash: amount(account.cash), value: amount(account.equity), valueLabel: 'Equity', positionLabel: 'Market value USD',
+      pnlLabel: 'Unrealized USD', alerts, partial: orders.length >= 500, moreOrders: orders.length >= 500, moreFills: fills.length >= 100,
+      coverage: 'All returned positions, up to 500 open orders and the latest 100 fills. Fees are unavailable in this reading.',
+      positions: positions.map(p => ({ id: p.asset_id ?? p.symbol, symbol: p.symbol, qty: amount(p.qty),
+        value: p.market_value, pnl: p.unrealized_pl })),
+      orders: orders.map(o => ({ id: o.id, symbol: o.symbol, side: o.side, status: o.status, price: o.limit_price,
+        qty: remaining(o) })),
+      fills: fills.map(f => ({ id: f.id, order: f.order_id, symbol: f.symbol, side: f.side,
+        at: f.transaction_time, qty: amount(f.qty), price: amount(f.price) })),
+    };
+  },
+};
 
-function dashboard(connection, reading) {
-  const tiles = [{ id: 'connection', title: 'Account connection', span: 12,
-    content: connection.configured ? `Connected to ${connection.venue}. ${connection.revoked || connection.expired ? 'Current authority is unavailable.' : 'Authority is checked again for each request.'}`
-      : 'Your account is not connected yet. An account owner must connect existing brokerage authority to your identity.' }];
-  if (reading) tiles.push(
-    { id: 'account', title: 'Current account observation', span: 12,
-      content: `Observed ${reading.observedAt}. Receipt ${reading.receipt}.`,
-      table: { columns: ['Currency', 'Cash', 'Equity', 'Buying power', 'Account status'],
-        rows: [[reading.account.currency, reading.account.cash, reading.account.equity, reading.account.buyingPower, reading.account.status]] } },
-    { id: 'positions', title: 'Positions', span: 12, content: `${reading.positionCount} current positions; showing up to 50.`,
-      table: { columns: ['Symbol', 'Quantity', 'Market value', 'Unrealized P&L'],
-        rows: reading.positions.map(position => [position.symbol, position.quantity, position.marketValue, position.unrealizedPnl]) } });
-  return { title: 'Alpaca Assist', subtitle: 'Your account, portfolio evidence, and authorized order intents',
-    navigation: [{ href: '/dashboard.html', label: 'Account' }, { href: '/settings.html', label: 'Settings' }, { href: '/chat.html', label: 'Assistant' }], tiles };
-}
-
-export function alpacaAssistRecord({ brokerage, publicUrl = ALPACA_ASSIST_ORIGIN }) {
-  if (publicUrl !== ALPACA_ASSIST_ORIGIN || !brokerage?.readRecord || !brokerage?.observe || !brokerage?.execute) {
-    throw new TypeError('canonical-alpaca-assist-origin-and-engine-required');
-  }
-  return {
-    brand: { id: 'alpaca-assist', name: 'Alpaca Assist', publicUrl,
-      cookieName: 'alpaca_assist_session', tokenPrefix: 'alpaca', serverInfo: { name: 'alpaca-assist', version: '0.1.0' } },
-    principalKind: 'google-person', credentialProvider: 'alpaca',
-    requiredCapabilities: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'ASSIST_OWNER_EMAIL'],
-    login: createInvitedGoogleLogin({ appId: 'alpaca-assist', publicUrl, principalKind: 'google-person' }),
-    buildToolCtx: ({ principal }) => ({ principal }),
-    tools: alpacaAssistTools(brokerage),
-    systemInstruction: () => 'Use only the registered Alpaca tools for the currently authenticated person. Account observations and readiness checks do not grant trading authority. Execute an existing recorded intent only when the person explicitly asks to execute that intent. Report pending or refused execution accurately; never claim a fill or completed reconciliation without its receipt. Never request broker secrets in conversation.',
-    routes: [
-      { match: '/dashboard.html', methods: ['GET'], handler: async (context, assist) => {
-        const connection = (await assist.execute('alpaca_connection', {})).data;
-        const reading = connection.configured && !connection.revoked && !connection.expired
-          ? (await assist.execute('alpaca_account', {})).data : null;
-        return createTufteApplication({ pages: [{ match: '/dashboard.html', load: () => tuftePage(dashboard(connection, reading)) }] }).fetch(context.request);
-      } },
-      { match: '/api/alpaca/account', methods: ['GET'], handler: async (_context, assist) => Response.json(await assist.execute('alpaca_account', {})) },
-    ],
-  };
-}
-
-export function createAlpacaAssistHostedApplication({ environment = process.env } = {}) {
-  const brokerage = openProductionAlpacaBrokerage({
-    stateRoot: environment.ALPACA_ASSIST_BROKERAGE_ROOT,
-    custodyRoot: environment.ALPACA_ASSIST_CUSTODY_ROOT,
-  });
-  return createInvitedAssistHost({
-    record: alpacaAssistRecord({ brokerage }), environment,
-    entry: {
-      title: 'Alpaca Assist', subtitle: 'Private Alpaca account review and authorized trading',
-      navigation: [],
-      tiles: [{ id: 'enter', title: 'Your private workspace', span: 12,
-        content: 'Review your connected account, current positions and approved order intents.',
-        links: [{ href: '/auth/login', label: 'Sign in' }] }],
-    },
-  });
-}
+export const createAlpacaAssistHostedApplication = options => createFinancialAssist({ ...options, venue: alpaca });

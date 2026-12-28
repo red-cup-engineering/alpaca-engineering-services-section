@@ -1,25 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alpacaAssistTools } from '../src/application.mjs';
-import { alpacaAssistBindingReference } from '@red-cup-engineering/alpaca-engine/assist-account';
+import { alpaca } from '../src/application.mjs';
 
-test('the account tool uses only the verified subject and projects private evidence', async () => {
-  let reads = 0;
-  const tools = alpacaAssistTools({
-    async observe(request) {
-      reads++;
-      assert.deepEqual(request, { bindingReference: alpacaAssistBindingReference('person') });
-      return { id: 'record', account: { payload: { cash: '10', account_number: 'private' } },
-        positions: { payload: [{ symbol: 'SAMPLE', qty: '4', account_id: 'private' }] } };
-    },
-  });
-  const account = tools.find(tool => tool.operation.id === 'alpaca_account');
-  await assert.rejects(account.handler({ principal: { id: 1, subject: 'person' } }), /verified/);
-  const principal = { id: 1, subject: 'person', verifiedIdentity: {
-    issuer: 'https://accounts.google.com', subject: 'person', emailVerified: true } };
-  const result = await account.handler({ principal }, { bindingReference: 'other' });
-  assert.equal(reads, 1);
-  assert.equal(result.data.account.cash, '10');
-  assert.equal(result.data.positions[0].quantity, '4');
-  assert.doesNotMatch(JSON.stringify(result), /private/);
+for (const environment of ['paper', 'live']) test(environment + ' verifies all read endpoints without a grant or order route', async () => {
+  const secret = alpaca.parse({ environment, apiKeyId: 'example-id', apiSecret: 'example-secret' });
+  const calls = [];
+  const result = await alpaca.read({ principalId: 1, secret, now: Date.now,
+    current: async () => ({ scopes: alpaca.scopes, expiresAt: null }),
+    fetchImpl: async (url, options) => {
+      assert.equal(new URL(url).host, environment === 'paper' ? 'paper-api.alpaca.markets' : 'api.alpaca.markets');
+      assert.equal(options.method, 'GET');
+      assert.equal(options.headers['APCA-API-KEY-ID'], secret.apiKeyId);
+      assert.equal(options.headers['APCA-API-SECRET-KEY'], secret.apiSecret);
+      calls.push(new URL(url).pathname);
+      return Response.json(calls.length === 1 ? { id: 'abc', status: 'ACTIVE', currency: 'USD', cash: '1.00', equity: '2.00' } : []);
+    } });
+  assert.deepEqual(calls, ['/v2/account', '/v2/positions', '/v2/orders', '/v2/account/activities']);
+  assert.equal(result.cash, '1.00');
+  assert.doesNotMatch(JSON.stringify(result), /example-secret|example-id/);
+});
+
+test('disconnected account data cannot be spliced into the next customer’s reading', async () => {
+  let count = 0;
+  await assert.rejects(alpaca.read({ principalId: 1, secret: { environment: 'live' }, now: Date.now,
+    current: async () => ({ scopes: alpaca.scopes, expiresAt: null }),
+    fetchImpl: async () => Response.json(++count === 1 ? { id: 'one' } : [{ account_id: 'two' }]),
+  }), /account-mismatch/);
+  assert.equal(count, 2);
 });

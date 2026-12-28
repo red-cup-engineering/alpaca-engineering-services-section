@@ -7,7 +7,7 @@ ordinary directories under `services/`; there are no nested source repositories.
 | Location | Responsibility |
 | --- | --- |
 | `apps/alpaca-engine/` | Account observation, portfolio mandates, custody-bound order execution, MCP, CLI, and the systemd unit |
-| `apps/alpaca-assist/` | Authenticated ASSIST application over that same engine, with per-person brokerage bindings |
+| `apps/alpaca-assist/` | Shared financial ASSIST with verified per-person Trading API connections |
 | `src/` | Brokerage service composition and metered research products |
 | `scripts/` | Market data, feature formation, simulation, research assays, and settlement |
 | `services/` | Research measurement, synthesis, evidence, and contract providers |
@@ -25,13 +25,11 @@ select their source directories directly. Published packages use the same
 source and package exports. Changes to a provider, its consumer, and its tests
 belong in one ordinary commit here.
 
-Alpaca ASSIST is a downstream application of the shared ASSIST/TUFTE engine.
-Its public record lives in `red-cup-engineering/assist`; its product owner is
-`causeway-services/public-financial-services-section`. Account connections and
-trading controls resolve the signed-in Person's current brokerage binding through
-`apps/alpaca-assist`. The host configures admission and binds each Person to an
-existing contract and revocable grant with `alpaca-engine --bind-person`.
-The public catalogue supplies no account or order authority.
+Alpaca ASSIST uses the shared financial ASSIST host for login, verified key
+entry, automatic checks and account controls. The engine supplies the Trading
+API transport and read adapter. It accepts the paper or live key pair entered
+by the customer and limits this application to account reads. The execution
+engine has its own authority and custody.
 
 Actual orders pass through `alpaca-engine` and its custody, execution and venue
 modules in `apps/alpaca-engine/src/venue`. Current private contract, grant, and intent

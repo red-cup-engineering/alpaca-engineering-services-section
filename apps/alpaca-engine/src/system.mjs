@@ -40,7 +40,6 @@ export function createPrincipalAlpacaBrokerageSystem({
   transport,
   resolveAuthorityGrant,
   resolveContract,
-  resolveAssistBinding,
   resolvePaperObservationAuthorization,
   resolveExecutionRecords,
   resolveMandate,
@@ -132,7 +131,7 @@ export function createPrincipalAlpacaBrokerageSystem({
   };
 
   const observe = createAlpacaPrincipalAccountReadService({
-    resolveAuthorityGrant, resolveContract, resolveAssistBinding, resolvePaperObservationAuthorization,
+    resolveAuthorityGrant, resolveContract, resolvePaperObservationAuthorization,
     authorityCustody: custody,
     recordObservation,
     clock,

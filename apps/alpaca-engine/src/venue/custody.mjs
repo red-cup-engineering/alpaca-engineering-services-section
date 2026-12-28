@@ -4,6 +4,7 @@ import { alpacaOrderForIntent } from './order.mjs';
 import { canonicalJson as canonical } from "@red-cup-engineering/json-engine/canonical-json";
 
 import { clean } from "@red-cup-engineering/venue-algebra/record";
+const tradingHeaders = credential => ({ 'APCA-API-KEY-ID': credential.apiKeyId, 'APCA-API-SECRET-KEY': credential.apiSecret });
 const TRADING_HOST = Object.freeze({ paper: "paper-api.alpaca.markets", live: "api.alpaca.markets" });
 const PRODUCT_KINDS = Object.freeze({ "alpaca-connect": new Set(["alpaca-oauth"]), "alpaca-broker": new Set(["alpaca-broker-api-key", "alpaca-broker-client"]), "alpaca-trading-paper": new Set(["alpaca-trading-api-key"]), "alpaca-trading-live": new Set(["alpaca-trading-api-key-live"]) });
 const CREDENTIAL_KIND = Object.freeze({ paper: "alpaca-trading-api-key", live: "alpaca-trading-api-key-live" });
@@ -23,6 +24,8 @@ function operationFor(mode, method, parsed) {
   if (method === "POST" && parsed.pathname === "/v2/orders" && noQuery) return { scope: `orders:${mode}`, effect: "place" };
   if (method === "DELETE" && /^\/v2\/orders\/[^/]+$/u.test(parsed.pathname) && noQuery) return { scope: `orders:${mode}`, effect: "cancel", orderId: decodeURIComponent(parsed.pathname.slice("/v2/orders/".length)) };
   if (method === "GET" && parsed.pathname === "/v2/orders:by_client_order_id" && query.length === 1 && query[0][0] === "client_order_id" && query[0][1].length > 0 && query[0][1].length <= 128) return { scope: reads.orders.scope, effect: "read" };
+  if (method === "GET" && parsed.pathname === "/v2/account/activities"
+      && parsed.search === "?activity_types=FILL&page_size=100&direction=desc") return { scope: reads.fills.scope, effect: "read" };
   if (method === "GET" && parsed.pathname === "/v2/account/activities" && query.length === 1 && query[0][0] === "activity_types" && query[0][1].length > 0) return { scope: "activities:read", effect: "read" };
   if (method === "GET" && parsed.pathname === "/v2/account/activities"
     && new Set(query.map(([key]) => key)).size === query.length
@@ -124,7 +127,7 @@ export function createBrokerageAuthorityCustody({ authorityCustody, transport, r
       if (record.credential.expiresAt && requestTimeMs >= instant(record.credential.expiresAt, "credential-expiry")) throw new TypeError("custodied-access-token-expired");
       let headers;
       if (record.kind === "alpaca-oauth") headers = { Authorization: `Bearer ${record.credential.accessToken}` };
-      else if (["alpaca-broker-api-key", "alpaca-trading-api-key", "alpaca-trading-api-key-live"].includes(record.kind)) headers = { "APCA-API-KEY-ID": record.credential.apiKeyId, "APCA-API-SECRET-KEY": record.credential.apiSecret };
+      else if (["alpaca-broker-api-key", "alpaca-trading-api-key", "alpaca-trading-api-key-live"].includes(record.kind)) headers = tradingHeaders(record.credential);
       else {
         const cached = record.credential.cachedToken;
         if (!cached || requestTimeMs >= instant(cached.expiresAt, "cached-token-expiry")) {
@@ -139,6 +142,26 @@ export function createBrokerageAuthorityCustody({ authorityCustody, transport, r
       if (!Number.isInteger(response?.status)) throw new TypeError("custody-transport-response-invalid");
       return Object.freeze({ status: response.status, headers: clean(response.headers ?? {}), body: clean(response.body),
         authorityCustodyReceipt: { type: "CustodiedVenueRequestReceipt", credentialReference, authorityGrantReference: authorityGrantReference ?? null, product, scope: effectiveScope, secretBytesReturned: false, performedAt: requestTime } });
+    },
+  });
+}
+
+// Only the account adapter gets this per-reading port. It cannot load a
+// contract, select a different endpoint, place an order or cancel one.
+export function alpacaReadCustody({ secret, reference, transport }) {
+  const mode = secret.environment;
+  if (!['paper', 'live'].includes(mode)) throw new TypeError('exact trading environment required');
+  return Object.freeze({
+    async authorizedRequest({ observationAuthorizationReference, product, method, url, body }) {
+      const parsed = originFor(mode, url);
+      const operation = operationFor(mode, method, parsed);
+      if (observationAuthorizationReference !== reference || product !== 'alpaca-trading-' + mode
+          || method !== 'GET' || body !== undefined || operation.effect !== 'read'
+          || !['/v2/account', '/v2/positions', '/v2/orders?status=open&limit=500',
+            '/v2/account/activities?activity_types=FILL&page_size=100&direction=desc'].includes(parsed.pathname + parsed.search))
+        throw new TypeError('connected account read refused');
+      const response = await transport({ method, url, headers: tradingHeaders(secret) });
+      return { ...response, authorityCustodyReceipt: { product, scope: operation.scope, secretBytesReturned: false } };
     },
   });
 }

@@ -1,22 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { alpacaAssistAccount, alpacaAssistBindingReference } from '../src/assist-account.mjs';
 import { createAlpacaPrincipalAccountReadService, requireAlpacaAccountObservation } from '../src/principal-account-read.mjs';
 
-const subject = 'verified-user';
-const principal = { id: 1, subject, verifiedIdentity: { subject, emailVerified: true, issuer: 'https://accounts.google.com' } };
 function fixture(mode, onRead) {
   const venue = 'alpaca-trading-' + mode;
-  const binding = { id: alpacaAssistBindingReference(subject), type: 'AlpacaAssistBinding',
-    personSubject: subject, personIssuer: principal.verifiedIdentity.issuer, principal: 'person',
-    contractReference: 'contract', authorityGrantReference: 'grant' };
   const contract = { id: 'contract', type: 'PrincipalBrokerageServiceContract', principal: 'person',
     venue, accountReference: 'uuid', scopes: ['account:read', 'positions:read'], validUntil: '2027-01-01T00:00:00Z' };
   const grant = { ...contract, id: 'grant', principalContract: contract.id, adapter: venue,
     type: 'RevocableBrokerageAuthorityGrant', revoked: false, credentialReference: 'key-reference' };
   const calls = [], books = [];
   const observe = createAlpacaPrincipalAccountReadService({
-    resolveAuthorityGrant: () => grant, resolveContract: () => contract, resolveAssistBinding: () => binding,
+    resolveAuthorityGrant: () => grant, resolveContract: () => contract,
     clock: () => '2026-04-01T00:00:00Z',
     recordObservation: value => { books.push(value); return { id: 'book' }; },
     authorityCustody: { authorizedRequest({ method, url, product }) {
@@ -24,15 +18,12 @@ function fixture(mode, onRead) {
       assert.equal(product, venue);
       assert.equal(new URL(url).hostname, mode === 'paper' ? 'paper-api.alpaca.markets' : 'api.alpaca.markets');
       calls.push(new URL(url).pathname);
-      const body = onRead?.({ grant, binding, contract });
+      const body = onRead?.({ grant, contract });
       return { status: 200, headers: { 'x-request-id': 'request' }, authorityCustodyReceipt: 'receipt',
         body: body ?? (url.endsWith('/account') ? { id: 'uuid', cash: '1.23', privateKeyPem: 'must-not-escape' } : []) };
     } },
   });
-  const brokerage = { observe, readRecord: kind => ({
-    'assist-bindings': binding, 'authority-grants': grant, contracts: contract,
-  })[kind] };
-  return { account: alpacaAssistAccount({ principal, brokerage }), binding, contract, grant, calls, books };
+  return { account: { observe: () => observe({ authorityGrantReference: grant.id }) }, contract, grant, calls, books };
 }
 
 for (const mode of ['paper', 'live']) test('authenticated ' + mode + ' observation uses only the bound venue', async () => {
@@ -49,7 +40,7 @@ for (const mode of ['paper', 'live']) test('authenticated ' + mode + ' observati
 
 test('a replaced binding or revoked grant prevents recording and the next request', async () => {
   for (const change of [
-    ({ binding }) => { binding.contractReference = 'other'; },
+    ({ grant }) => { grant.principalContract = 'other'; },
     ({ grant }) => { grant.revoked = true; },
     ({ contract }) => { contract.accountReference = 'other'; },
   ]) {

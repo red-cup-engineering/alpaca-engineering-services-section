@@ -22,7 +22,6 @@
     "./system": "./src/system.mjs",
     "./portfolio": "./src/portfolio.mjs",
     "./principal-account-read": "./src/principal-account-read.mjs",
-    "./assist-account": "./src/assist-account.mjs",
     "./adapter": "./src/venue/adapter.mjs",
     "./broker-admin": "./src/venue/broker-admin.mjs",
     "./connect-oauth": "./src/venue/connect-oauth.mjs",

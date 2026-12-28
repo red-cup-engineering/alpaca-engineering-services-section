@@ -1,11 +1,10 @@
-import { requireBrokerageAccountAuthority } from '@red-cup-engineering/financial-brokerage-engine/account-authority';
+import { alpacaTransport } from './venue/transport.mjs';
 import { semanticHex, sha256Hex } from "@red-cup-engineering/semiotic-content-address-system";
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, mkdir, rename, link, unlink, lstat } from 'node:fs/promises';
 import { dirname, join, isAbsolute } from 'node:path';
 import { createPrincipalAlpacaBrokerageSystem } from './system.mjs';
-import { alpacaAssistBindingReference } from './assist-account.mjs';
 const recordIdentity = value => typeof value==='string'?sha256Hex(value):semanticHex(value);
 const reference = value => {if(typeof value!=='string'||!value.trim()||value.length>512)throw new TypeError('record-reference-required');return value;};
 
@@ -54,27 +53,18 @@ export function openProductionAlpacaBrokerage({
   if(Buffer.byteLength(bytes)>1048576)throw new TypeError('bounded-private-record-required');
   return bytes;
  };
- const write=async(kind,id,record,{replace=false}={})=>{
+ const write=async(kind,id,record)=>{
   const bytes=encode(record);
   const file=filename(kind,id);await ownedDirectory(stateRoot,true);await ownedDirectory(join(stateRoot,kind),true);
   const temporary=file+'.pending-'+randomUUID();
   let handle;try{
    handle=await open(temporary,'wx',0o600);await handle.writeFile(bytes);await handle.sync();await handle.close();handle=null;
-   if(replace){
-    try{await readFile(file);}catch(error){if(error.code!=='ENOENT')throw error;}
-    await rename(temporary,file);
-   }else try{await link(temporary,file);}catch(error){if(error.code!=='EEXIST')throw error;const prior=await readFile(file);if(recordIdentity(prior)!==recordIdentity(record))throw new TypeError('record-identity-reused');}
+   try{await link(temporary,file);}catch(error){if(error.code!=='EEXIST')throw error;const prior=await readFile(file);if(recordIdentity(prior)!==recordIdentity(record))throw new TypeError('record-identity-reused');}
    const directory=await open(join(stateRoot,kind),'r');try{await directory.sync();}finally{await directory.close();}
   }finally{await handle?.close();await unlink(temporary).catch(error=>{if(error.code!=='ENOENT')throw error;});}return {id};
  };
  const record=async(kind,value)=>{const id=recordIdentity(value);return write(kind,id,{...value,id});};
- const transport=async({method,url,headers,body})=>{
-  const response=await fetchImpl(url,{method,headers:{...headers,accept:'application/json',...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:"error",signal:AbortSignal.timeout(15000)});
-  const chunks=[];let bytes=0;
-  for await(const chunk of response.body ?? []){bytes+=chunk.byteLength;if(bytes>1048576)throw new RangeError('bounded-broker-response-required');chunks.push(chunk);}
-  const text=Buffer.concat(chunks).toString('utf8');
-  return {status:response.status,headers:{'x-request-id':response.headers.get('x-request-id')},body:text?JSON.parse(text):null};
- };
+ const transport=alpacaTransport(fetchImpl);
  const system=createPrincipalAlpacaBrokerageSystem({
   authorityCustody: authorityCustody ?? {
    retrieve:async id=>{try{return await readFile(join(custodyRoot,recordIdentity(reference(id))+'.json'),custodyRoot);}catch(error){if(error.code==='ENOENT')return null;throw error;}},
@@ -92,7 +82,6 @@ export function openProductionAlpacaBrokerage({
   },transport,fetchImpl,clock,
   resolveAuthorityGrant:id=>read('authority-grants',id),
   resolveContract:id=>read('contracts',id),
-  resolveAssistBinding:id=>read('assist-bindings',id),
   resolveExecutionRecords:async refs=>{
    const [contract,authorityGrant,intent]=await Promise.all([read('contracts',refs.contractReference),read('authority-grants',refs.authorityGrantReference),read('intents',refs.intentReference)]);
    return {contract,authorityGrant,intent};
@@ -148,13 +137,5 @@ export function openProductionAlpacaBrokerage({
    return {status:'refused',decision:refs.marketDecisionReference,reason:error.message,executionAttempted:true,tradeEffects:null};
   }
  };
- const bindAssistPerson=async({personSubject,contractReference,authorityGrantReference})=>{
-  const id=alpacaAssistBindingReference(personSubject);
-  const [contract,grant]=await Promise.all([read('contracts',contractReference),read('authority-grants',authorityGrantReference)]);
-  requireBrokerageAccountAuthority(contract,grant);
-  await write('assist-bindings',id,{id,type:'AlpacaAssistBinding',personIssuer:'https://accounts.google.com',personSubject,
-   principal:grant.principal,contractReference,authorityGrantReference,updatedAt:clock()},{replace:true});
-  return {id,principal:grant.principal,contractReference,authorityGrantReference,authorityCreated:false};
- };
- return Object.freeze({...system,runFleetCycle,bindAssistPerson,readRecord:read,recordIntent:async({intent})=>write('intents',intent.id,intent)});
+ return Object.freeze({...system,runFleetCycle,readRecord:read,recordIntent:async({intent})=>write('intents',intent.id,intent)});
 }

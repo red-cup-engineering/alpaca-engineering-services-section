@@ -14,14 +14,16 @@ export function createAlpacaAdapter({ product, baseUrl, authorityClient, recordR
   const targetBaseUrl = origin.href;
   const call = async ({ grant, connection, accountReference, scope, method, path, body, operationAuthorizationReference, now = new Date().toISOString() }) => {
     if (connection) {
-      if (product !== "alpaca-trading-paper" || ![reads.account.scope, reads.positions.scope].includes(scope) || grant || connection.type !== "AccountReadConnection" || !connection.reference || connection.venue !== "alpaca-trading-paper") throw new TypeError("paper-observation-authorization-refused");
+      if (!tradingOrigin || method !== "GET" || !Object.values(reads).some(read => read.scope === scope)
+          || grant || connection.type !== "AccountReadConnection" || !connection.reference || connection.venue !== product)
+        throw new TypeError("observation-authorization-refused");
     } else {
       rejectCredentials(body);
       requireVenueGrant(grant, product, [scope], Date.parse(now));
     }
     const expectedAccount = grant?.accountReference ?? accountReference;
     if ((grant && accountReference !== undefined && accountReference !== grant.accountReference)
-        || (connection && scope === reads.positions.scope && !expectedAccount)) {
+        || (connection && scope !== reads.account.scope && !expectedAccount)) {
       throw new TypeError("principal-alpaca-observation-account-mismatch");
     }
     const authority = connection ? { observationAuthorizationReference: connection.reference } : ["alpaca-trading-paper", "alpaca-trading-live"].includes(product) ? { authorityGrantReference: grant.id, ...(operationAuthorizationReference ? { operationAuthorizationReference } : {}) } : { credentialReference: grant.credentialReference, scope };
@@ -35,7 +37,7 @@ export function createAlpacaAdapter({ product, baseUrl, authorityClient, recordR
       if (scope === reads.account.scope) {
         observedAccount = payload?.id;
         if (typeof observedAccount !== "string" || !observedAccount.trim()
-            || (!connection && observedAccount !== expectedAccount)) {
+            || (expectedAccount && observedAccount !== expectedAccount)) {
           throw new TypeError("principal-alpaca-observation-account-mismatch");
         }
       } else if ([reads.positions.scope, reads.orders.scope, "activities:read"].includes(scope)) {
@@ -57,7 +59,9 @@ export function createAlpacaAdapter({ product, baseUrl, authorityClient, recordR
   return captureVenueOperations({
     [reads.account.method]: ({ grant, connection, accountReference, now }) => call({ grant, connection, accountReference, scope: reads.account.scope, method: "GET", path: product === "alpaca-broker" ? `/v1/trading/accounts/${encodeURIComponent(grant.accountReference)}/account` : "/v2/account", now }),
     [reads.positions.method]: ({ grant, connection, accountReference, now }) => call({ grant, connection, accountReference, scope: reads.positions.scope, method: "GET", path: product === "alpaca-broker" ? `/v1/trading/accounts/${encodeURIComponent(grant.accountReference)}/positions` : "/v2/positions", now }),
-    [reads.orders.method]: ({ grant, now }) => call({ grant, scope: reads.orders.scope, method: "GET", path: "/v2/orders?status=open&limit=500", now }),
+    [reads.fills.method]: ({ connection, accountReference, now }) => call({ connection, accountReference, scope: reads.fills.scope,
+      method: "GET", path: "/v2/account/activities?activity_types=FILL&page_size=100&direction=desc", now }),
+    [reads.orders.method]: ({ grant, connection, accountReference, now }) => call({ grant, connection, accountReference, scope: reads.orders.scope, method: "GET", path: "/v2/orders?status=open&limit=500", now }),
     getOrderByClientOrderId: ({ grant, clientOrderId, now }) => {
       if (typeof clientOrderId !== "string" || clientOrderId.length === 0 || clientOrderId.length > 128) throw new TypeError("client-order-id-required");
       return call({ grant, scope: reads.orders.scope, method: "GET", path: `/v2/orders:by_client_order_id?client_order_id=${encodeURIComponent(clientOrderId)}`, now });
