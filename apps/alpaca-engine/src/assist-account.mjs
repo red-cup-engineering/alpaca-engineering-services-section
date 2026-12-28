@@ -1,8 +1,24 @@
+import { requireBrokerageAccountAuthority } from '@red-cup-engineering/financial-brokerage-engine/account-authority';
 import { sha256Hex } from "@red-cup-engineering/semiotic-content-address-system";
 
 export function alpacaAssistBindingReference(subject) {
   if (typeof subject !== 'string' || !subject.trim() || subject.length > 512) throw new TypeError('google-person-subject-required');
   return 'google:' + sha256Hex(subject);
+}
+
+export async function resolveAlpacaAssistGrant(reference, resolveBinding, resolveGrant) {
+  const record = await resolveBinding(reference);
+  if (record?.id !== reference || record.type !== 'AlpacaAssistBinding'
+      || record.personIssuer !== 'https://accounts.google.com'
+      || alpacaAssistBindingReference(record.personSubject) !== reference
+      || ![record.principal, record.contractReference, record.authorityGrantReference]
+        .every(value => typeof value === 'string' && value.trim())) {
+    throw new TypeError('current-person-alpaca-binding-required');
+  }
+  const grant = await resolveGrant(record.authorityGrantReference);
+  if (grant?.id !== record.authorityGrantReference || grant.principalContract !== record.contractReference
+      || grant.principal !== record.principal) throw new TypeError('alpaca-person-authority-mismatch');
+  return { record, grant };
 }
 
 /** Resolve a host-maintained brokerage binding for the currently verified Person.
@@ -14,22 +30,13 @@ export function alpacaAssistAccount({ brokerage, principal }) {
     throw new TypeError('verified-alpaca-assist-person-required');
   }
   const reference = alpacaAssistBindingReference(identity.subject);
-  const binding = async () => {
-    const record = await brokerage.readRecord('assist-bindings', reference);
-    if (record.type !== 'AlpacaAssistBinding' || record.personIssuer !== identity.issuer
-      || record.personSubject !== identity.subject || typeof record.principal !== 'string'
-      || !record.principal || typeof record.authorityGrantReference !== 'string') {
-      throw new TypeError('current-person-alpaca-binding-required');
-    }
-    const grant = await brokerage.readRecord('authority-grants', record.authorityGrantReference);
-    if (grant.principal !== record.principal) throw new TypeError('alpaca-person-authority-mismatch');
-    return record;
-  };
+  const binding = () => resolveAlpacaAssistGrant(reference,
+    id => brokerage.readRecord('assist-bindings', id), id => brokerage.readRecord('authority-grants', id));
   const executionReferences = async intentReference => {
     if (typeof intentReference !== 'string' || !intentReference.trim() || intentReference.length > 512) {
       throw new TypeError('recorded-intent-reference-required');
     }
-    const record = await binding();
+    const { record } = await binding();
     const contract = await brokerage.readRecord('contracts', record.contractReference);
     if (contract.principal !== record.principal) throw new TypeError('alpaca-person-contract-mismatch');
     return { contractReference: record.contractReference, authorityGrantReference: record.authorityGrantReference, intentReference };
@@ -37,18 +44,19 @@ export function alpacaAssistAccount({ brokerage, principal }) {
   return Object.freeze({
     async connection() {
       try {
-        const record = await binding();
-        const grant = await brokerage.readRecord('authority-grants', record.authorityGrantReference);
-        return { configured: true, venue: grant.venue, revoked: grant.revoked,
-          expired: !Number.isFinite(Date.parse(grant.validUntil)) || Date.parse(grant.validUntil) <= Date.now() };
+        const { record, grant } = await binding();
+        const contract = await brokerage.readRecord('contracts', record.contractReference);
+        const revoked = grant.revoked !== false || contract.revoked === true;
+        if (!revoked) requireBrokerageAccountAuthority(contract, grant);
+        const expired = [grant, contract].some(row => !Number.isFinite(Date.parse(row.validUntil)) || Date.parse(row.validUntil) <= Date.now());
+        return { configured: true, venue: grant.venue, revoked, expired };
       } catch (error) {
         if (error.code !== 'ENOENT') throw error;
         return { configured: false, reason: 'No brokerage authority is bound to this signed-in person.' };
       }
     },
-    async observe() {
-      const record = await binding();
-      return brokerage.observe({ authorityGrantReference: record.authorityGrantReference });
+    observe() {
+      return brokerage.observe({ bindingReference: reference });
     },
     async readiness({ intentReference }) {
       return brokerage.preflight(await executionReferences(intentReference));

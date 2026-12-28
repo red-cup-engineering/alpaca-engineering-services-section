@@ -1,6 +1,6 @@
 const present = (value) => typeof value === "string" && value.trim() !== "";
 
-export function assessBrokerageMarketReadiness(env = process.env, { alpacaRead, paperReadService, principalAlpacaReadProvider, authoritativeObservationResolver, independentBooks, strategyActors, computeLedger, contextAssay, replayAssay, obsmetrologiaProofBuild, obsmetrologiaPromotionProvider, paperExecutionProvider, liveExecutionProvider, liveAuthorityResolver, unionSettlementProvider, consumeUnionGrant } = {}) {
+export function assessBrokerageMarketReadiness(env = process.env, { alpacaRead, authoritativeObservationResolver, independentBooks, strategyActors, computeLedger, contextAssay, replayAssay, obsmetrologiaProofBuild, obsmetrologiaPromotionProvider, paperExecutionProvider, liveExecutionProvider, liveAuthorityResolver, unionSettlementProvider, consumeUnionGrant } = {}) {
   const checks = Object.freeze({
     providerPayoutIdentity: present(env.X402_PAY_TO),
     facilitatorCredentialId: present(env.CDP_API_KEY_ID),
@@ -25,8 +25,6 @@ export function assessBrokerageMarketReadiness(env = process.env, { alpacaRead, 
     unionOffersValidUntil: present(env.BROKERAGE_UNION_OFFERS_VALID_UNTIL),
     unionSettlementProvider: typeof unionSettlementProvider === "function" || typeof consumeUnionGrant === "function",
     publicResearchProducts: true,
-    paperCredentialNamesPresent: present(env.ALPACA_ACCOUNT_ESTHER_PAPER_TRADING_KEY) && present(env.ALPACA_ACCOUNT_ESTHER_PAPER_TRADING_SECRET),
-    paperReadProvider: typeof paperReadService?.observeEstherPaperAccount === "function" || typeof alpacaRead === "function",
     authoritativeObservationResolver: typeof authoritativeObservationResolver === "function",
     independentBooks: independentBooks === true || (present(env.FINANCIAL_BROKERAGE_DATA_ROOT) && present(env.BROKERAGE_BOOKS_ACCOUNT)),
     strategyActors: strategyActors === true,
@@ -36,8 +34,8 @@ export function assessBrokerageMarketReadiness(env = process.env, { alpacaRead, 
     obsmetrologiaProofBuild: obsmetrologiaProofBuild === true,
     obsmetrologiaPromotionProvider: typeof obsmetrologiaPromotionProvider === "function",
     paperExecutionProvider: typeof paperExecutionProvider === "function",
-    principalAlpacaReadProvider: typeof principalAlpacaReadProvider === "function" || typeof paperReadService?.observeEstherPaperAccount === "function" || typeof alpacaRead === "function",
-    liveCredentialNamesPresent: present(env.ALPACA_ACCOUNT_ESTHER_LIVE_TRADING_KEY) && present(env.ALPACA_ACCOUNT_ESTHER_LIVE_TRADING_SECRET),
+    contractedReader: alpacaRead?.contracted === true,
+    principalAlpacaReadProvider: typeof alpacaRead === "function" && typeof alpacaRead.preflight === "function",
     liveExecutionProvider: typeof liveExecutionProvider === "function",
     liveAuthorityResolver: typeof liveAuthorityResolver === "function",
   });
@@ -49,11 +47,11 @@ export function assessBrokerageMarketReadiness(env = process.env, { alpacaRead, 
   const unionMarketReady = checks.unionActivityPubOrigin && checks.unionActivityPubIdentifier && checks.unionActivityPubName && checks.unionAgentCard
     && checks.unionKeysPath && checks.unionProtocolStatePath && checks.unionBearerTokenFile && checks.unionMarketStateRoot && checks.unionOffersValidUntil
     && checks.unionSettlementProvider && checks.appendOnlyWitnessAgent && checks.independentBooksRoot && checks.independentBooksAccount && checks.publicResearchProducts;
-  const paperReadReady = checks.paperCredentialNamesPresent && checks.paperReadProvider && checks.authoritativeObservationResolver && checks.independentBooks;
-  const paperExecutionReady = paperReadReady && checks.paperExecutionProvider && checks.obsmetrologiaProofBuild && checks.obsmetrologiaPromotionProvider;
+  const paperReadReady = checks.principalAlpacaReadProvider && checks.authoritativeObservationResolver && checks.independentBooks;
+  const paperExecutionReady = checks.contractedReader && paperReadReady && checks.paperExecutionProvider && checks.obsmetrologiaProofBuild && checks.obsmetrologiaPromotionProvider;
   const strategyImprovementReady = checks.strategyActors && checks.computeLedger && checks.contextAssay && checks.replayAssay
     && checks.obsmetrologiaProofBuild && checks.obsmetrologiaPromotionProvider && checks.independentBooks;
-  const liveReady = checks.liveCredentialNamesPresent && checks.principalAlpacaReadProvider && checks.liveExecutionProvider
+  const liveReady = checks.contractedReader && checks.principalAlpacaReadProvider && checks.liveExecutionProvider
     && checks.liveAuthorityResolver && checks.independentBooks;
   return Object.freeze({
     type: "BrokerageMarketReadinessAssessment", version: 1, publicMarketReady, virtualsMarketReady, unionMarketReady,

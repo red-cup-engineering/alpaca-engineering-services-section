@@ -1,3 +1,4 @@
+import { requireBrokerageAccountAuthority } from '@red-cup-engineering/financial-brokerage-engine/account-authority';
 import { semanticHex, sha256Hex } from "@red-cup-engineering/semiotic-content-address-system";
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -90,6 +91,8 @@ export function openProductionAlpacaBrokerage({
    revoke:async id=>{const file=join(custodyRoot,recordIdentity(reference(id))+'.json');try{await ownedDirectory(custodyRoot);await rename(file,file+'.revoked-'+randomUUID());return true;}catch(error){if(error.code==='ENOENT')return false;throw error;}},
   },transport,fetchImpl,clock,
   resolveAuthorityGrant:id=>read('authority-grants',id),
+  resolveContract:id=>read('contracts',id),
+  resolveAssistBinding:id=>read('assist-bindings',id),
   resolveExecutionRecords:async refs=>{
    const [contract,authorityGrant,intent]=await Promise.all([read('contracts',refs.contractReference),read('authority-grants',refs.authorityGrantReference),read('intents',refs.intentReference)]);
    return {contract,authorityGrant,intent};
@@ -148,7 +151,7 @@ export function openProductionAlpacaBrokerage({
  const bindAssistPerson=async({personSubject,contractReference,authorityGrantReference})=>{
   const id=alpacaAssistBindingReference(personSubject);
   const [contract,grant]=await Promise.all([read('contracts',contractReference),read('authority-grants',authorityGrantReference)]);
-  if(!grant.principal || grant.principal!==contract.principal)throw new TypeError('alpaca-person-contract-authority-mismatch');
+  requireBrokerageAccountAuthority(contract,grant);
   await write('assist-bindings',id,{id,type:'AlpacaAssistBinding',personIssuer:'https://accounts.google.com',personSubject,
    principal:grant.principal,contractReference,authorityGrantReference,updatedAt:clock()},{replace:true});
   return {id,principal:grant.principal,contractReference,authorityGrantReference,authorityCreated:false};

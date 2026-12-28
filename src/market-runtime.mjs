@@ -34,7 +34,7 @@ const packets = (request) => (request.evidencePackets ?? []).map((packet) => pac
 const normalizeReconciliation = ({ expected, observed, tolerances } = {}) => ({ expected: normalizeAlpacaSnapshot(expected), observed: normalizeAlpacaSnapshot(observed), tolerances });
 const packetEvidence = (request) => packets(request).flatMap((packet) => packet.sources.map(({ uri, digest }) => ({ uri, digest })));
 
-export function createBrokerageProductProviders({ alpacaRead, alpacaReadPreflight, paperReadService, marketDataService } = {}) {
+export function createBrokerageProductProviders({ alpacaRead, marketDataService } = {}) {
   const issuer = offeredProvider({ actor: "urn:ame:issuer-research-media-service", preflight: validateIssuerEvidenceRequest,
     execute: formIssuerEvidencePacket, externalEvidence: (request) => request.sources.map(({ uri, digest }) => ({ uri, digest })) });
   const aggressive = offeredProvider({ actor: "urn:ame:alpha-portfolio-order-intent-service",
@@ -69,10 +69,7 @@ export function createBrokerageProductProviders({ alpacaRead, alpacaReadPrefligh
       externalEvidence: (_request, output) => [{ uri: `urn:alpaca:historical-bars:${encodeURIComponent(output.marketDataObservation)}`, digest: output.marketDataObservation }],
     });
   }
-  const seatedRead = paperReadService ? paperReadService.observeEstherPaperAccount : alpacaRead, seatedPreflight = paperReadService ? paperReadService.preflight : alpacaReadPreflight;
-  if (typeof seatedRead === "function" && typeof seatedPreflight === "function") providers.alpacaRead = offeredProvider({ actor: paperReadService?.originatingActor ?? "urn:ame:pluggable-venue-adapter-service",
-    preflight: seatedPreflight, execute: seatedRead,
-    externalEvidence: (_request, output) => [{ uri: `urn:alpaca:venue-operation:${output.venueRequestId ?? output.id}`, digest: output.id }] });
+  if (typeof alpacaRead === "function" && typeof alpacaRead.preflight === "function") providers.alpacaRead = alpacaRead;
   return Object.freeze(providers);
 }
 

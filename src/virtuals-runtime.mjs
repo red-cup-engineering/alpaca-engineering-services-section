@@ -4,7 +4,7 @@ import { createBrokerageProductProviders, indexBrokerageProvidersByService } fro
 
 const required = (env, name) => { const value = env[name]; if (typeof value !== "string" || value.trim() === "") throw new Error(`${name} is required`); return value; };
 export async function createFederationVirtualsRuntime(env = process.env, dependencies = {}) {
-  const products = dependencies.providers ?? createBrokerageProductProviders({ alpacaRead: dependencies.alpacaRead, alpacaReadPreflight: dependencies.alpacaReadPreflight,
+  const products = dependencies.providers ?? createBrokerageProductProviders({ alpacaRead: dependencies.alpacaRead,
     resolveExecutionRecords: dependencies.resolveExecutionRecords, executionAdapter: dependencies.executionAdapter, executionClock: dependencies.executionClock });
   const providers = indexBrokerageProvidersByService(products);
   const recordDelivery = dependencies.recordDelivery ?? createOutcomeRecorder(env);

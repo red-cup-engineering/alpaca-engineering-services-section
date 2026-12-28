@@ -15,11 +15,6 @@ import { createMandatedPortfolioService } from "./portfolio.mjs";
 import { createStockBrokerageRouteSelector } from '@red-cup-engineering/stock-brokerage-engine';
 import { evaluateAccountHalt, haltLimitsOf } from "./account-halt.mjs";
 
-const PRODUCTS = Object.freeze({
-  paper: Object.freeze({ product: "alpaca-trading-paper", baseUrl: "https://paper-api.alpaca.markets/" }),
-  live: Object.freeze({ product: "alpaca-trading-live", baseUrl: "https://api.alpaca.markets/" }),
-});
-
 const reference = (value, label) => {
   if (typeof value !== "string" || value.trim() === "") throw new TypeError(`${label}-required`);
   return value;
@@ -47,6 +42,9 @@ export function createPrincipalAlpacaBrokerageSystem({
   authorityCustody,
   transport,
   resolveAuthorityGrant,
+  resolveContract,
+  resolveAssistBinding,
+  resolvePaperObservationAuthorization,
   resolveExecutionRecords,
   resolveMandate,
   recordObservation,
@@ -81,21 +79,15 @@ export function createPrincipalAlpacaBrokerageSystem({
     authorityCustody,
     transport,
     resolveAuthorityGrant,
+    resolvePaperObservationAuthorization,
     resolvePaperOperationAuthorization: activeAuthorization("paper"),
     resolveLiveOperationAuthorization: activeAuthorization("live"),
     fetchImpl,
     clock,
   });
-  const adapters = new Map();
-  const adapterFor = (mode) => {
-    let adapter = adapters.get(mode);
-    if (!adapter) {
-      const product = PRODUCTS[mode];
-      adapter = createAlpacaAdapter({ product: product.product, baseUrl: product.baseUrl, authorityClient: custody, recordReceipt: recordVenueOperation });
-      adapters.set(mode, adapter);
-    }
-    return adapter;
-  };
+  const adapterFor = mode => createAlpacaAdapter({
+    product: "alpaca-trading-" + mode, authorityClient: custody, recordReceipt: recordVenueOperation,
+  });
 
   const resolveFor = (mode) => async (references) => {
     const exact = Object.freeze({
@@ -149,7 +141,7 @@ export function createPrincipalAlpacaBrokerageSystem({
   };
 
   const observe = createAlpacaPrincipalAccountReadService({
-    resolveAuthorityGrant,
+    resolveAuthorityGrant, resolveContract, resolveAssistBinding, resolvePaperObservationAuthorization,
     authorityCustody: custody,
     recordObservation,
     clock,

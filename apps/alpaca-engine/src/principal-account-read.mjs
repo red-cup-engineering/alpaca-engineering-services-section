@@ -1,60 +1,89 @@
-import { createAlpacaAdapter } from "@red-cup-engineering/pluggable-venue-adapter-service/alpaca";
-import { semanticIdOf } from "@red-cup-engineering/computer-code-engine/semiotic-expression-notation/semantic-content-identity";
+import { isDeepStrictEqual } from 'node:util';
+import { observeBrokerageAccount, requireBrokerageReadAccess } from '@red-cup-engineering/financial-brokerage-engine/account-observation';
+import { requirePaperObservationAuthorization } from '@red-cup-engineering/brokerage-authority-custody-service';
+import { createAlpacaAdapter } from '@red-cup-engineering/pluggable-venue-adapter-service/alpaca';
+import { clean } from '@red-cup-engineering/pluggable-venue-adapter-service/venue-record';
+import { semanticIdOf } from '@red-cup-engineering/computer-code-engine/semiotic-expression-notation/semantic-content-identity';
+import { resolveAlpacaAssistGrant } from './assist-account.mjs';
 
-const semanticId = semanticIdOf("brokerage.alpaca-principal-account-read.record");
+const identify = semanticIdOf('brokerage.alpaca-principal-account-read.record');
+const resources = ['account', 'positions'];
 
+// Resolvers are host-owned and scoped to the customer. A paper permission
+// precedes account discovery. A grant always requires its actual contract.
+export function createAlpacaPrincipalAccountReadService({
+  resolveAuthorityGrant, resolveContract, resolveAssistBinding, resolvePaperObservationAuthorization,
+  authorityCustody, recordObservation, clock = () => new Date().toISOString(),
+} = {}) {
+  const contracted = typeof resolveAuthorityGrant === 'function' && typeof resolveContract === 'function';
+  const onboarding = typeof resolvePaperObservationAuthorization === 'function';
+  if ((!contracted && !onboarding) || typeof authorityCustody?.authorizedRequest !== 'function'
+      || typeof recordObservation !== 'function') throw new TypeError('principal-read-resolver-custody-and-recorder-required');
 
-const identify = (body) => Object.freeze({ id: semanticId(body), ...body });
-const secret = /(?:authorization|api[-_]?key|api[-_]?secret|secret|token|password|private[-_]?key)/iu;
-const scrub = (value, seen = new Set()) => !value || typeof value !== "object" ? value : seen.has(value) ? null : (seen.add(value), Array.isArray(value) ? value.map((member) => scrub(member, seen)) : Object.fromEntries(Object.entries(value).filter(([key, member]) => !secret.test(key) || (key === "secretBytesReturned" && member === false)).map(([key, member]) => [key, scrub(member, seen)])));
-const PRODUCTS = Object.freeze({
-  "alpaca-trading-paper": Object.freeze({ baseUrl: "https://paper-api.alpaca.markets/", adapter: "alpaca-trading-paper" }),
-  "alpaca-trading-live": Object.freeze({ baseUrl: "https://api.alpaca.markets/", adapter: "alpaca-trading-live" }),
-});
+  async function resolve({ bindingReference, authorityGrantReference, authorizationReference }) {
+    const selectors = [bindingReference, authorityGrantReference, authorizationReference].filter(v => v !== undefined);
+    if (selectors.length !== 1 || typeof selectors[0] !== 'string' || !selectors[0].trim()) {
+      throw new TypeError('one-account-authority-reference-required');
+    }
+    if (authorizationReference !== undefined) {
+      if (!onboarding) throw new TypeError('paper-observation-unavailable');
+      const permission = requirePaperObservationAuthorization(
+        await resolvePaperObservationAuthorization(authorizationReference), authorizationReference, Date.parse(clock()));
+      return { connection: { type: 'AccountReadConnection', principal: permission.principal,
+        venue: permission.venue, reference: permission.id, expiresAt: permission.validUntil,
+        scopes: permission.scopes, revoked: permission.revoked,
+        accountAlias: permission.accountAlias, credentialReference: permission.credentialReference } };
+    }
+    if (!contracted) throw new TypeError('contract-and-grant-resolvers-required');
+    let grant;
+    if (bindingReference !== undefined) {
+      if (typeof resolveAssistBinding !== 'function') throw new TypeError('alpaca-assist-binding-resolver-required');
+      ({ grant } = await resolveAlpacaAssistGrant(bindingReference, resolveAssistBinding, resolveAuthorityGrant));
+    } else {
+      grant = await resolveAuthorityGrant(authorityGrantReference);
+      if (grant?.id !== authorityGrantReference) throw new TypeError('alpaca-authority-reference-mismatch');
+    }
+    if (!['alpaca-trading-paper', 'alpaca-trading-live'].includes(grant.venue)) throw new TypeError('alpaca-venue-required');
+    return { grant, contract: await resolveContract(grant.principalContract) };
+  }
 
-export function createAlpacaPrincipalAccountReadService({ resolveAuthorityGrant, authorityCustody, recordObservation, clock = () => new Date().toISOString() } = {}) {
-  if (typeof resolveAuthorityGrant !== "function" || typeof authorityCustody?.authorizedRequest !== "function" || typeof recordObservation !== "function") throw new TypeError("principal-read-resolver-custody-and-recorder-required");
-  const adapters = new Map();
-  const preflight = async ({ authorityGrantReference, at = clock() } = {}) => {
-    if (typeof authorityGrantReference !== "string" || !authorityGrantReference.trim()) throw new TypeError("authority-grant-reference-required");
-    const grant = await resolveAuthorityGrant(authorityGrantReference);
-    const product = PRODUCTS[grant?.venue];
-    if (grant?.id !== authorityGrantReference || grant.type !== "RevocableBrokerageAuthorityGrant" || grant.revoked !== false || !product || grant.adapter !== product.adapter) throw new TypeError("current-alpaca-read-authority-required");
-    if (!["account:read", "positions:read"].every((scope) => grant.scopes?.includes(scope))) throw new TypeError("alpaca-read-scopes-required");
-    const observedAt = Date.parse(at), expiry = Date.parse(grant.validUntil);
-    if (!Number.isFinite(observedAt) || !Number.isFinite(expiry) || observedAt >= expiry) throw new TypeError("alpaca-read-authority-expired");
-    return Object.freeze({ grant, product, at: new Date(observedAt).toISOString() });
+  const preflight = async request => {
+    const access = await resolve(request);
+    requireBrokerageReadAccess(access, resources, Date.parse(clock()));
+    return { venue: (access.grant ?? access.connection).venue };
   };
-  const read = async (request) => {
-    const { grant, product, at } = await preflight(request);
-    let adapter = adapters.get(product.adapter);
-    if (!adapter) {
-      adapter = createAlpacaAdapter({ product: product.adapter, baseUrl: product.baseUrl, authorityClient: authorityCustody });
-      adapters.set(product.adapter, adapter);
-    }
-    const [account, positions] = await Promise.all([adapter.readAccount({ grant, now: at }), adapter.listPositions({ grant, now: at })]);
-    if (![account, positions].every(receipt => Number.isInteger(receipt.status) && receipt.status >= 200 && receipt.status < 300)) {
-      throw new TypeError("principal-alpaca-observation-refused");
-    }
-    if (account.payload?.id !== grant.accountReference || !Array.isArray(positions.payload)) {
-      throw new TypeError("principal-alpaca-observation-account-mismatch");
-    }
-    const receipt = identify(scrub({
-      type: "PrincipalAlpacaAccountObservationReceipt", version: 1,
-      principal: grant.principal, accountReference: grant.accountReference, venue: grant.venue,
-      authorityGrant: grant.id, observedAt: at,
-      account: { receiptId: account.id, venueRequestId: account.venueRequestId, payload: account.payload },
-      positions: { receiptId: positions.id, venueRequestId: positions.venueRequestId, payload: positions.payload },
-      scopesUsed: ["account:read", "positions:read"], orderEffect: false, secretBytesReturned: false,
-    }));
-    const book = await recordObservation({ type: "principal-alpaca-account-observed", value: receipt, recordedAt: at });
-    if (!book?.id && !book?.graph && !book?.recordReceipt) throw new TypeError("principal-read-independent-book-receipt-required");
-    return Object.freeze({ ...receipt, independentBooksReceipt: scrub(book) });
+
+  const read = async request => {
+    const selection = structuredClone(request);
+    const initial = structuredClone(await resolve(selection));
+    const { grant, connection } = initial;
+    const { venue, principal } = grant ?? connection;
+    let first = true;
+    const resolveAccess = async () => {
+      if (first) { first = false; return initial; }
+      const current = await resolve(selection);
+      if (!isDeepStrictEqual(initial, current)) throw new TypeError('alpaca-account-binding-changed');
+      return current;
+    };
+    const { observation, receipts } = await observeBrokerageAccount({
+      resolveAccess, resources, clock, adapter: createAlpacaAdapter({ product: venue, authorityClient: authorityCustody }),
+    });
+    const evidence = row => ({ receiptId: row.id, venueRequestId: row.venueRequestId, payload: row.payload });
+    const body = {
+      type: 'PrincipalAlpacaAccountObservationReceipt', version: 1, principal, venue,
+      accountReference: receipts.account.accountReference, observedAt: observation.observedAt,
+      ...(grant ? { authorityGrant: grant.id } : { observationAuthorization: connection.reference }),
+      account: evidence(receipts.account), positions: evidence(receipts.positions),
+      observation, scopesUsed: observation.scopesUsed, orderEffect: false, secretBytesReturned: false,
+    };
+    const receipt = Object.freeze({ id: identify(body), ...body });
+    const book = await recordObservation({ type: 'principal-alpaca-account-observed', value: receipt, recordedAt: body.observedAt });
+    if (!book?.id && !book?.graph && !book?.recordReceipt) throw new TypeError('principal-read-independent-book-receipt-required');
+    requireBrokerageReadAccess(await resolveAccess(), resources, Date.parse(clock()));
+    return Object.freeze({ ...receipt, independentBooksReceipt: clean(book) });
   };
-  Object.defineProperties(read, {
-    preflight: { value: preflight, enumerable: true },
-    originatingActor: { value: "urn:ame:alpaca-principal-account-read-service", enumerable: true },
-    externalEvidence: { value: (_request, output) => [{ uri: `urn:brokerage:alpaca-account:${encodeURIComponent(output.accountReference)}`, digest: output.id }], enumerable: true },
-  });
-  return Object.freeze(read);
+  return Object.freeze(Object.assign(read, {
+    preflight, contracted, onboarding, originatingActor: 'urn:ame:alpaca-principal-account-read-service',
+    externalEvidence: (_request, output) => [{ uri: 'urn:brokerage:alpaca-account:' + encodeURIComponent(output.accountReference), digest: output.id }],
+  }));
 }

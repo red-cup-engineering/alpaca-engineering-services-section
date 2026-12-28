@@ -41,3 +41,22 @@ order under that existing authority and reports pending reconciliation as pendin
 Run `node --test test/*.test.mjs` with the selected production dependencies.
 The HTTP tests use real ASSIST sessions and dispatch, replacing only Google
 verification and broker transport. Tests never contact a brokerage account.
+
+## Shared account observations
+
+The engine resolves the current ASSIST binding, contract and grant for the
+verified Google subject. The shared financial brokerage engine checks the
+account, venue, scopes and expiration across account and position reads.
+A replacement or revocation discards an in-flight result. The original
+observation receipt remains in the private books. The dashboard tool also
+returns common source references and coverage in `observation`.
+
+The account fixtures live in the sibling `alpaca-engine` package. Run
+`npm run test:account-observation` there with its dependencies installed.
+
+The Alpaca engine uses one account reader and one receipt for both paper
+onboarding and contracted accounts. The host supplies a customer-scoped
+permission resolver for onboarding or contract and grant resolvers for
+contracted reads. ASSIST supplies only the signed-in person's binding.
+The paper permission lasts at most 15 minutes and confers no order rights.
+Credentials are provisioned separately in custody.

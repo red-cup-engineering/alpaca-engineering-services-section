@@ -16,7 +16,7 @@ export async function createFederationUnionRuntime(env = process.env, dependenci
   const recordSettlement = dependencies.recordSettlement ?? (dependencies.consumeUnionGrant ? createMarketEventRecorder({ originatingActor: "urn:ame:union-consideration-settlement-service", nodeId: "union-consideration-settlement-service" }, env) : undefined);
   const settlementProvider = dependencies.settlementProvider ?? (dependencies.consumeUnionGrant ? createUnionConsiderationSettlementProvider({ consumeGrant: dependencies.consumeUnionGrant, recordSettlement }) : undefined);
   if (typeof settlementProvider !== "function") throw new Error("an explicit Union consideration settlement provider is required");
-  const products = dependencies.providers ?? createBrokerageProductProviders({ alpacaRead: dependencies.alpacaRead, alpacaReadPreflight: dependencies.alpacaReadPreflight, paperReadService: dependencies.paperReadService, marketDataService: dependencies.marketDataService,
+  const products = dependencies.providers ?? createBrokerageProductProviders({ alpacaRead: dependencies.alpacaRead, marketDataService: dependencies.marketDataService,
     resolveExecutionRecords: dependencies.resolveExecutionRecords, executionAdapter: dependencies.executionAdapter, executionClock: dependencies.executionClock }), providers = indexBrokerageProvidersByService(products);
   const offers = formFederationUnionOffers({ providers, validUntil: required(env, "BROKERAGE_UNION_OFFERS_VALID_UNTIL") });
   const recordDelivery = dependencies.recordDelivery ?? createOutcomeRecorder(env), recordEvent = dependencies.recordEvent ?? createMarketEventRecorder({ originatingActor: "urn:ame:union-brokerage-products-market-border", nodeId: "union-brokerage-products-market-border" }, env);

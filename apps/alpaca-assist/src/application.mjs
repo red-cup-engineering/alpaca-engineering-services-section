@@ -28,7 +28,7 @@ export function alpacaAssistTools(brokerage) {
       parameters: empty, effects: ['network-read', 'private-observation-write'], handler: async context => {
         const receipt = await useAccount(brokerage, context, 'observe');
         const account = receipt.account.payload;
-        return { data: { observedAt: receipt.observedAt, venue: receipt.venue, receipt: receipt.id,
+        return { data: { observedAt: receipt.observedAt, venue: receipt.venue, receipt: receipt.id, observation: receipt.observation,
           account: { status: account.status, currency: account.currency, cash: account.cash, equity: account.equity,
             buyingPower: account.buying_power, tradingBlocked: account.trading_blocked === true },
           positions: receipt.positions.payload.slice(0, 50).map(position => ({ symbol: position.symbol,

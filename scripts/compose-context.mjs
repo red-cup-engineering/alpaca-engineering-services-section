@@ -17,7 +17,7 @@ const identify = (value) => Object.freeze({
 export function composeDailyTradingContext({ principal, accountObservation, newsObservation, mandate, asOf, researchUniverse = null } = {}) {
   required(principal, "principal");
   if (!Number.isFinite(Date.parse(asOf))) throw new TypeError("as-of-invalid");
-  if (!["PrincipalPaperAccountObservationReceipt", "PrincipalAlpacaAccountObservationReceipt"].includes(accountObservation?.type)) throw new TypeError("account-observation-required");
+  if (accountObservation?.type !== "PrincipalAlpacaAccountObservationReceipt" || accountObservation.principal !== principal) throw new TypeError("account-observation-required");
   if (newsObservation?.type !== "AlpacaNewsObservation") throw new TypeError("news-observation-required");
   const observedAt = Date.parse(asOf);
   if (!Number.isFinite(Date.parse(accountObservation?.observedAt)) ||
@@ -96,7 +96,7 @@ export function composeDailyTradingContext({ principal, accountObservation, news
     version: 1,
     principal,
     venue: accountObservation.venue,
-    accountReference: accountObservation.accountReference ?? accountObservation.accountAlias,
+    accountReference: accountObservation.accountReference,
     asOf: new Date(asOf).toISOString(),
     evidence: Object.freeze({ account: accountObservation.id, news: newsObservation.id, mandate: mandate.id ?? null }),
     capital: Object.freeze({

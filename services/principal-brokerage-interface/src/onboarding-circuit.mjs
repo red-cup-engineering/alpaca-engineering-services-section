@@ -1,5 +1,6 @@
 import { BROKERAGE_WITNESS_ACTOR } from "@red-cup-engineering/financial-brokerage-engine";
-import { acceptPrincipalOnboardingOffer, formPrincipalOnboardingOffer, formPrincipalPaperAccountObservationAuthorization, grantBrokerageAuthority, revokeBrokerageAuthority, revokePrincipalPaperAccountObservationAuthorization } from "@red-cup-engineering/principal-brokerage-interface";
+import { acceptPrincipalOnboardingOffer, formPrincipalOnboardingOffer, grantBrokerageAuthority, revokeBrokerageAuthority } from "@red-cup-engineering/financial-brokerage-engine/principal-contract";
+import { formPrincipalPaperAccountObservationAuthorization, revokePrincipalPaperAccountObservationAuthorization } from "./principal-contract.mjs";
 
 export const PRINCIPAL_INTERFACE_ACTOR = "urn:ame:principal-brokerage-interface";
 export const INDEPENDENT_BOOKS_ACTOR = BROKERAGE_WITNESS_ACTOR;

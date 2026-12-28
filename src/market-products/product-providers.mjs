@@ -189,9 +189,12 @@ export function createAccountReconciliationProvider() {
 export { createStrategySynthesisProvider };
 
 export function createPrincipalAccountReadProvider(env = process.env, dependencies = {}) {
-  if (typeof dependencies.resolveAuthorityGrant !== "function" || typeof dependencies.authorityCustody?.authorizedRequest !== "function") return undefined;
+  if (typeof dependencies.authorityCustody?.authorizedRequest !== "function"
+      || (typeof dependencies.resolvePaperObservationAuthorization !== "function"
+        && (typeof dependencies.resolveAuthorityGrant !== "function" || typeof dependencies.resolveContract !== "function"))) return undefined;
   const recordObservation = dependencies.recordPrincipalAccountObservation ?? createMarketEventRecorder({ originatingActor: "urn:ame:alpaca-principal-account-read-service", nodeId: "alpaca-principal-account-read-service" }, env, dependencies);
-  return createAlpacaPrincipalAccountReadService({ resolveAuthorityGrant: dependencies.resolveAuthorityGrant, authorityCustody: dependencies.authorityCustody, recordObservation, clock: dependencies.now });
+  return createAlpacaPrincipalAccountReadService({ resolveAuthorityGrant: dependencies.resolveAuthorityGrant, resolveContract: dependencies.resolveContract,
+    resolvePaperObservationAuthorization: dependencies.resolvePaperObservationAuthorization, authorityCustody: dependencies.authorityCustody, recordObservation, clock: dependencies.now });
 }
 
 function isNonNegSafeInt(value) {
