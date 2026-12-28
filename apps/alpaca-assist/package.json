@@ -1,6 +1,6 @@
 {
   "name": "@red-cup-engineering/alpaca-assist",
-  "version": "0.1.3-dev.0",
+  "version": "0.1.4-dev.0",
   "private": false,
   "type": "module",
   "license": "MIT",
@@ -14,11 +14,16 @@
     ".": "./src/application.mjs"
   },
   "files": [
-    "src"
+    "src",
+    "scripts"
   ],
+  "scripts": {
+    "start": "node scripts/serve-assist.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
   "dependencies": {
-    "@red-cup-engineering/alpaca-engine": "0.1.4-dev.0 || ^0.1.4",
-    "@red-cup-engineering/assist": "0.9.0",
-    "@red-cup-engineering/tufte": "0.21.0"
+    "@red-cup-engineering/alpaca-engine": "0.1.5-dev.0 || ^0.1.5",
+    "@red-cup-engineering/assist": "0.9.6-dev.0 || ^0.9.6",
+    "@red-cup-engineering/tufte": "0.22.29-dev.0 || ^0.22.29"
   }
 }

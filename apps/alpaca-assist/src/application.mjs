@@ -1,7 +1,6 @@
-import { createAssistEngine } from '@red-cup-engineering/assist/web';
 import { assistOperation, ToolError } from '@red-cup-engineering/assist/tools';
 import { createInvitedGoogleLogin } from '@red-cup-engineering/assist/web/invited-google';
-import { createAssistPublicAssets } from '@red-cup-engineering/assist/web/public-assets';
+import { createInvitedAssistHost } from '@red-cup-engineering/assist/web/invited-host';
 import { createTufteApplication, tuftePage } from '@red-cup-engineering/tufte/application';
 import { openProductionAlpacaBrokerage } from '@red-cup-engineering/alpaca-engine';
 import { alpacaAssistAccount } from '@red-cup-engineering/alpaca-engine/assist-account';
@@ -85,31 +84,19 @@ export function alpacaAssistRecord({ brokerage, publicUrl = ALPACA_ASSIST_ORIGIN
   };
 }
 
-/** MetroPlat binds shared authentication and private custody once for this tenant. */
-export function createAlpacaAssistHostedApplication({ configuration, environment = process.env } = {}) {
-  if (configuration?.publicUrl !== ALPACA_ASSIST_ORIGIN || configuration.hosts?.length !== 1
-    || configuration.hosts[0] !== 'alpaca.assist.561.group') throw new TypeError('one-canonical-alpaca-assist-tenant-required');
-  const required = ['SESSION_SECRET', 'SEAL_KEY', 'ASSIST_STATE_ROOT', 'ASSIST_OWNER_EMAIL',
-    'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'ALPACA_STATE_ROOT', 'ALPACA_CUSTODY_ROOT'];
-  const bindings = configuration.environmentBindings;
-  const optional = ['ASSIST_MEMBER_EMAILS'];
-  if (!bindings || Object.keys(bindings).some(name => ![...required, ...optional].includes(name))
-    || required.some(name => typeof bindings[name] !== 'string' || typeof environment[bindings[name]] !== 'string' || !environment[bindings[name]])) {
-    throw new TypeError('explicit-alpaca-assist-private-capabilities-required');
-  }
-  const capabilities = Object.fromEntries(required.map(name => [name, environment[bindings[name]]]));
-  for (const name of optional) if (bindings[name]) capabilities[name] = environment[bindings[name]] ?? '';
-  if (capabilities.SESSION_SECRET.length < 32) throw new TypeError('private-alpaca-session-secret-required');
-  const brokerage = openProductionAlpacaBrokerage({ stateRoot: capabilities.ALPACA_STATE_ROOT, custodyRoot: capabilities.ALPACA_CUSTODY_ROOT });
-  capabilities.ASSETS = createAssistPublicAssets();
-  const record = alpacaAssistRecord({ brokerage });
-  const application = createAssistEngine(record, Object.freeze(capabilities));
-  const entry = createTufteApplication({ pages: [{ match: '/', load: () => tuftePage({ title: 'Alpaca Assist',
-    subtitle: 'Private Alpaca account review and authorized trading', navigation: [],
-    tiles: [{ id: 'enter', title: 'Your private workspace', span: 12,
-      content: 'Sign in to review the account authority connected to your identity, inspect current account evidence, and use approved order intents.',
-      links: [{ href: '/auth/login', label: 'Sign in' }] }] }) }] });
-  return Object.freeze({ hosts: Object.freeze([...configuration.hosts]), authentication: record.login.authentication,
-    fetch: request => new URL(request.url).origin !== ALPACA_ASSIST_ORIGIN ? new Response(null, { status: 404 })
-      : new URL(request.url).pathname === '/' && ['GET', 'HEAD'].includes(request.method) ? entry.fetch(request) : application.fetch(request) });
+export function createAlpacaAssistHostedApplication({ environment = process.env } = {}) {
+  const brokerage = openProductionAlpacaBrokerage({
+    stateRoot: environment.ALPACA_ASSIST_BROKERAGE_ROOT,
+    custodyRoot: environment.ALPACA_ASSIST_CUSTODY_ROOT,
+  });
+  return createInvitedAssistHost({
+    record: alpacaAssistRecord({ brokerage }), environment,
+    entry: {
+      title: 'Alpaca Assist', subtitle: 'Private Alpaca account review and authorized trading',
+      navigation: [],
+      tiles: [{ id: 'enter', title: 'Your private workspace', span: 12,
+        content: 'Review your connected account, current positions and approved order intents.',
+        links: [{ href: '/auth/login', label: 'Sign in' }] }],
+    },
+  });
 }

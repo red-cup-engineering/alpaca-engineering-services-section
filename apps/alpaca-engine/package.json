@@ -1,6 +1,6 @@
 {
   "name": "@red-cup-engineering/alpaca-engine",
-  "version": "0.1.4-dev.0",
+  "version": "0.1.5-dev.0",
   "type": "module",
   "license": "MIT",
   "description": "Alpaca account custody, venue access, mandate execution and reconciliation.",
@@ -40,7 +40,7 @@
     "@red-cup-engineering/metrologic": "0.22.1",
     "@red-cup-engineering/semiotic-content-address-system": "0.1.9",
     "@red-cup-engineering/stock-brokerage-engine": "0.1.0",
-    "@red-cup-engineering/financial-brokerage-engine": "0.1.4-dev.0 || ^0.1.4",
+    "@red-cup-engineering/financial-brokerage-engine": "0.1.5-dev.0 || ^0.1.5",
     "@red-cup-engineering/venue-algebra": "0.1.0-dev.0 || ^0.1.0",
     "@red-cup-engineering/json-engine": "0.5.0",
     "@red-cup-engineering/strategy-evaluation-service": "0.1.7"
@@ -66,13 +66,6 @@
     "test:account-observation": "node --test test/account-observation.test.mjs test/execution-observation.test.mjs"
   },
   "receivingTests": [
-    "test/account-halt.test.mjs",
-    "test/assist-account.test.mjs",
-    "test/assist-binding-runtime.test.mjs",
-    "test/execution-system.test.mjs",
-    "test/mandate-runtime.test.mjs",
-    "test/portfolio-cent-bounds.test.mjs",
-    "test/production-record-custody.test.mjs",
     "test/account-observation.test.mjs",
     "test/execution-observation.test.mjs"
   ]

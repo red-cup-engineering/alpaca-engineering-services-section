@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from 'node:util';
 import { observeBrokerageAccount, requireBrokerageReadAccess } from '@red-cup-engineering/financial-brokerage-engine/account-observation';
 import { requirePaperObservationAuthorization } from './venue/custody.mjs';
 import { createAlpacaAdapter } from './venue/adapter.mjs';
@@ -67,39 +66,32 @@ export function createAlpacaPrincipalAccountReadService({
 
   const preflight = async request => {
     const access = await resolve(request);
-    requireBrokerageReadAccess(access, resources, Date.parse(clock()));
-    return { venue: (access.grant ?? access.connection).venue };
+    const { venue } = requireBrokerageReadAccess(access, resources, Date.parse(clock()));
+    return { venue };
   };
 
-  const read = async request => {
-    const selection = structuredClone(request);
-    const initial = structuredClone(await resolve(selection));
-    const { grant, connection } = initial;
-    const { venue, principal } = grant ?? connection;
-    let first = true;
-    const resolveAccess = async () => {
-      if (first) { first = false; return initial; }
-      const current = await resolve(selection);
-      if (!isDeepStrictEqual(initial, current)) throw new TypeError('alpaca-account-binding-changed');
-      return current;
-    };
-    const { observation, receipts } = await observeBrokerageAccount({
-      resolveAccess, resources, clock, adapter: createAlpacaAdapter({ product: venue, authorityClient: authorityCustody }),
-    });
+  async function record({ observation, receipts }, { principal, venue, grant, connection }) {
     const evidence = row => ({ receiptId: row.id, venueRequestId: row.venueRequestId, payload: row.payload });
     const body = {
       type: 'PrincipalAlpacaAccountObservationReceipt', version: 1, principal, venue,
       accountReference: receipts.account.accountReference, observedAt: observation.observedAt,
-      ...(grant ? { authorityGrant: grant.id } : { observationAuthorization: connection.reference }),
+      ...(grant ? { authorityGrant: grant } : { observationAuthorization: connection }),
       account: evidence(receipts.account), positions: evidence(receipts.positions),
       observation, scopesUsed: observation.scopesUsed, orderEffect: false, secretBytesReturned: false,
     };
     const receipt = Object.freeze({ id: identify(body), ...body });
     const book = await recordObservation({ type: 'principal-alpaca-account-observed', value: receipt, recordedAt: body.observedAt });
     if (!book?.id && !book?.graph && !book?.recordReceipt) throw new TypeError('principal-read-independent-book-receipt-required');
-    requireBrokerageReadAccess(await resolveAccess(), resources, Date.parse(clock()));
     return Object.freeze({ ...receipt, independentBooksReceipt: clean(book) });
-  };
+  }
+
+  function read(request) {
+    const selection = structuredClone(request);
+    return observeBrokerageAccount({
+      resources, clock, record, resolveAccess: () => resolve(selection),
+      createAdapter: product => createAlpacaAdapter({ product, authorityClient: authorityCustody }),
+    });
+  }
   return Object.freeze(Object.assign(read, {
     preflight, contracted, onboarding, originatingActor: 'urn:ame:alpaca-principal-account-read-service',
     externalEvidence: (_request, output) => [{ uri: 'urn:brokerage:alpaca-account:' + encodeURIComponent(output.accountReference), digest: output.id }],

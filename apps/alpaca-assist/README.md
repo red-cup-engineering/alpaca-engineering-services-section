@@ -5,10 +5,19 @@ implementation and `@red-cup-engineering/alpaca-engine` for brokerage operations
 The financial fleet uses that same engine. There is no browser credential store
 or separate ASSIST trading implementation.
 
-The hosted factory takes one canonical tenant and explicit environment bindings.
-`ASSIST_OWNER_EMAIL` and comma- or space-separated `ASSIST_MEMBER_EMAILS` select
-who can sign in. Changing those settings rechecks admission on every request.
-The Google client must allow the tenant's `/oauth/google/callback` redirect.
+Run `scripts/financial-assist alpaca` from the computer systems section
+using Node 24, or `npm start` here with installed dependencies. A TLS proxy
+must preserve the `alpaca.assist.561.group` Host header when forwarding to
+`127.0.0.1:$PORT`. Register `https://alpaca.assist.561.group/oauth/google/callback`
+with Google.
+
+Use separate absolute private directories for `ALPACA_ASSIST_STATE_ROOT`,
+`ALPACA_ASSIST_BROKERAGE_ROOT` and `ALPACA_ASSIST_CUSTODY_ROOT`. Supply
+`ALPACA_ASSIST_OWNER_EMAIL`, `ALPACA_ASSIST_GOOGLE_CLIENT_ID`,
+`ALPACA_ASSIST_GOOGLE_CLIENT_SECRET`, a random `ALPACA_ASSIST_SESSION_SECRET`
+of at least 32 characters and a separate `ALPACA_ASSIST_SEAL_KEY` containing
+32 random bytes in base64. Keep both keys stable across restarts.
+`ALPACA_ASSIST_MEMBER_EMAILS` is optional.
 
 Admission and brokerage authority are separate. Each verified Google subject
 selects one private `AlpacaAssistBinding` in the engine state root. The binding
@@ -20,8 +29,8 @@ After creating the principal's contract and grant through the engine's existing
 custody providers, the host administrator binds or switches a Person with:
 
 ```sh
-alpaca-engine --state-root "$ALPACA_LIVE_STATE_DIR" \
-  --custody-root "$ALPACA_LIVE_CUSTODY_DIR" \
+alpaca-engine --state-root "$ALPACA_ASSIST_BROKERAGE_ROOT" \
+  --custody-root "$ALPACA_ASSIST_CUSTODY_ROOT" \
   --bind-person GOOGLE_SUBJECT --contract CONTRACT_REFERENCE \
   --authority-grant GRANT_REFERENCE
 ```

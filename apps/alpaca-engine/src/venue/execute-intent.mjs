@@ -157,7 +157,7 @@ export function createAlpacaExecutionProvider({ mode, resolveExecutionRecords, a
       return next;
     };
     const observe = resources => observeBrokerageAccount({
-      adapter, resources, clock,
+      createAdapter: () => adapter, resources, clock,
       resolveAccess: async () => {
         const { records } = await current();
         return { contract: records.contract, grant: records.authorityGrant };
