@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { equityStudy as adapter } from '../src/equity-study.mjs';
 import { researchTick, researchReport, verifyResearch } from '@red-cup-engineering/financial-brokerage-engine/research';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -14,6 +15,15 @@ test('equity study collects point-in-time news, later quotes, SPY and a prospect
   const fetchImpl = async (url, options) => {
     calls++;
     assert.equal(options.method, 'GET');
+    if (url.hostname === 'data.sec.gov') {
+      assert.equal(url.pathname, '/submissions/CIK0000002488.json');
+      assert.doesNotMatch(JSON.stringify(options.headers), /APCA|fixture/);
+      return Response.json({ cik: '0000002488', tickers: ['AMD'], filings: { recent: {
+        form: ['8-K','8-K/A','10-Q'], items: ['5.02', '2.02,9.01', ''],
+        acceptanceDateTime: [new Date(now + 1000), new Date(now - 100), new Date(now - 400000000)],
+        accessionNumber: ['0000002488-26-000003','0000002488-26-000002','0000002488-26-000001'],
+      } } });
+    }
     assert.equal(options.headers['APCA-API-KEY-ID'], 'fixture');
     assert.ok(['paper-api.alpaca.markets','data.alpaca.markets'].includes(url.hostname));
     const stamp = new Date(now - 500).toISOString();
@@ -30,7 +40,13 @@ test('equity study collects point-in-time news, later quotes, SPY and a prospect
     adapter, secret: { apiKeyId: 'fixture', apiSecret: 'fixture-secret', environment: 'paper' }, fetchImpl };
   const first = await researchTick(options);
   assert.equal(first.symbol, 'AMD');
-  assert.equal(first.sources, 5);
+  assert.equal(first.sources, 6);
+  const db = new DatabaseSync(options.file);
+  const frame = JSON.parse(db.prepare('SELECT record FROM events').get().record).frame;
+  db.close();
+  assert.equal(frame.issuer.latest.accession, '0000002488-26-000002');
+  assert.equal(frame.issuer.window.length, 1);
+  assert.deepEqual(frame.x.slice(-2), [1, 1]);
   now += 300000;
   assert.equal((await researchTick(options)).pending, 'Awaiting outcome');
   now += 1501000;
@@ -40,7 +56,7 @@ test('equity study collects point-in-time news, later quotes, SPY and a prospect
   assert.equal(last.decision, 'Scored control observation');
   assert.equal(researchReport(options).seq, 3);
   assert.equal((await verifyResearch({ ...options, environment: 'paper' })).id, last.id);
-  assert.equal(calls, 9);
+  assert.equal(calls, 10);
 });
 
 import { paperOrders } from '../src/paper-orders.mjs';

@@ -22,7 +22,16 @@ open positions at the broker before pausing, disabling or disconnecting.
 
 The scheduled study observes AAPL, AMD, JPM and MSFT during the 10 AM
 New York hour and records the largest opening lag against SPY. It reads
-asset status, contemporaneous news counts and IEX quotes, tracks a later
+asset status, contemporaneous news counts, SEC events and IEX quotes, tracks a later
 entry quote and scores a 30-minute forecast against SPY. A one basis point
 cost on each side is a simulation assumption. This fixed prospective sample
 does not represent the entire equity market.
+
+The [SEC submissions feed](https://www.sec.gov/search-filings/edgar-application-programming-interfaces)
+runs every six hours without a customer key. It stores all four original
+responses. At the decision cutoff the equity worker also requests the
+selected issuer directly. Two binary features summarize the prior 72 hours,
+presence of a Form 8-K or amendment and presence of item 2.02 in those
+filings. The archive distinguishes SEC acceptance time from local receipt
+time. Amendments are separate records. These are metadata signals only.
+The study makes no claim about guidance language, sentiment or causality.
