@@ -13,9 +13,12 @@ successful review, marks stale or partial coverage and retries failed reads.
 The app displays broker restrictions, position concentration, and changes in
 cash, positions and orders. It never sends a broker key to a chat model.
 
-This process has read access only. No administrator action is required for
-onboarding. The independent Alpaca engine's execution mandate, books and
-custody are separate from customer connections.
+Live accounts have read access only. On paper accounts, enable autonomous
+test orders in Account to let the worker trade eligible new forecasts.
+It uses one-share fill-or-kill limits, checks the broker by client ID and
+attempts to exit at the horizon. A halt or a missed fill can leave the share
+open. Paper results exclude fees absent from the order response. Review
+open positions at the broker before pausing, disabling or disconnecting.
 
 The scheduled study observes AAPL, AMD, JPM and MSFT during the 10 AM
 New York hour and records the largest opening lag against SPY. It reads

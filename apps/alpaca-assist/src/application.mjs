@@ -1,3 +1,4 @@
+import { paperOrders } from './paper-orders.mjs';
 import { equityStudy } from './equity-study.mjs';
 import { createFinancialAssist } from '@red-cup-engineering/assist/web/financial';
 import { observeConnectedAlpaca, alpacaReadScopes } from '@red-cup-engineering/alpaca-engine/principal-account-read';
@@ -20,7 +21,7 @@ function remaining(order) {
 }
 
 export const alpaca = {
-  id: 'alpaca', study: equityStudy, name: 'Alpaca', scopes: alpacaReadScopes,
+  id: 'alpaca', study: equityStudy, sandbox: paperOrders, sandboxEnvironment: 'paper', name: 'Alpaca', scopes: alpacaReadScopes,
   origins: ['https://paper-api.alpaca.markets', 'https://api.alpaca.markets'],
   help: 'https://docs.alpaca.markets/us/docs/authentication',
   hint: 'Use the Trading API key pair for the selected account. Paper and live accounts have different keys.',

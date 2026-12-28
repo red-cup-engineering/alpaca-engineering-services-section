@@ -16,7 +16,7 @@ const auth = ({ apiKeyId, apiSecret }) => ({ 'APCA-API-KEY-ID': apiKeyId, 'APCA-
 const requireData = ok => { if (!ok) throw new Error('invalid-equity-observation'); };
 const positive = n => Number.isFinite(n) && n > 0;
 const iso = ms => new Date(ms).toISOString();
-function book(symbol, q) {
+export function book(symbol, q) {
   requireData(positive(q?.ap) && positive(q.bp) && positive(q.as) && positive(q.bs));
   // One share. One basis point each way is a stress assumption in addition
   // to crossing the observed IEX spread, not a broker fee quotation.

@@ -42,3 +42,36 @@ test('equity study collects point-in-time news, later quotes, SPY and a prospect
   assert.equal((await verifyResearch({ ...options, environment: 'paper' })).id, last.id);
   assert.equal(calls, 9);
 });
+
+import { paperOrders } from '../src/paper-orders.mjs';
+test('paper execution sends a fixed one-share FOK, looks up the client ID and blocks live credentials', async () => {
+  const secret = { environment: 'paper', apiKeyId: 'fixture', apiSecret: 'fixture-secret' };
+  const snapshot = { environment: 'paper', account: 'test' };
+  const calls = [];
+  const fetchImpl = async (url, options) => {
+    const u = new URL(url);
+    calls.push(u.pathname);
+    assert.equal(options.redirect, 'error');
+    assert.equal(u.hostname, u.pathname.includes('quotes') ? 'data.alpaca.markets' : 'paper-api.alpaca.markets');
+    if (options.method === 'POST') {
+      assert.deepEqual(JSON.parse(options.body), { client_order_id: 'fixture', qty: '1', symbol: 'AMD', type: 'limit',
+        limit_price: '95.25', side: 'buy', time_in_force: 'fok' });
+      return Response.json({ id: 'one' });
+    }
+    return Response.json({
+      '/v2/account': { id: 'test', status: 'ACTIVE', currency: 'USD', trading_blocked: false, account_blocked: false,
+        cash: '500.00', buying_power: '900.00' },
+      '/v2/positions': [], '/v2/orders': [], '/v2/clock': { is_open: true },
+      '/v2/stocks/quotes/latest': { quotes: { AMD: { t: '2026-12-28T15:00:00Z', ap: 95.25, bp: 95.23, as: 5, bs: 5 } } },
+      '/v2/orders:by_client_order_id': { id: 'one', client_order_id: 'fixture', qty: '1', type: 'limit', filled_qty: '1',
+        symbol: 'AMD', side: 'buy', status: 'filled', filled_avg_price: '95.24' },
+    }[u.pathname]);
+  };
+  assert.throws(() => paperOrders({ secret: { ...secret, environment: 'live' }, snapshot }));
+  const port = paperOrders({ secret, snapshot, current: async () => {}, fetchImpl });
+  const order = { symbol: 'AMD', request: 'fixture', status: 'entry-unknown', limit: 95250000 };
+  assert.equal((await port.preflight(order, 'buy')).cash, 500000000);
+  await port.submit(order);
+  assert.equal((await port.lookup(order)).price, 95240000);
+  assert.equal(calls.length, 7);
+});
