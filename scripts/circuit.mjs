@@ -4,7 +4,7 @@ const REQUIRED = Object.freeze(["assayAgentSectionDescent", "assayCausalPanel", 
 
 function marketSeries(barsBySymbol) {
   return Object.fromEntries(Object.entries(barsBySymbol).map(([symbol, bars]) => [symbol, bars.map((bar) => ({
-    at: bar.at,
+    at: bar.at, availableAt: bar.availableAt,
     value: bar.close,
     auxiliary: { open: bar.open ?? bar.close, high: bar.high ?? bar.close, low: bar.low ?? bar.close, volume: bar.volume ?? 0, reference: bar.vwap ?? bar.close },
   }))]));
@@ -22,9 +22,9 @@ function prepareFeatures(panelAssay, benchmark, graphWindow, patchSize, provider
   const at = (index, entity, variant) => {
     const key = `${index}:${entity}:${variant}`;
     if (cache.has(key)) return cache.get(key);
-    const basic = featureValues(providers.measureReturnRiskFeatures({ entityValues: values[entity], benchmarkValues: values[benchmark], volumes: volumes[entity], referenceValues: references[entity], index }));
+    const basic = featureValues(providers.measureReturnRiskFeatures({ entityValues: values[entity].slice(0, index + 1), benchmarkValues: values[benchmark].slice(0, index + 1), volumes: volumes[entity].slice(0, index + 1), referenceValues: references[entity].slice(0, index + 1), index }));
     if (variant === "baseline") { cache.set(key, basic); return basic; }
-    const technical = featureValues(providers.measureTechnicalAnalysisFeatures({ closes: values[entity], highs: highs[entity], lows: lows[entity], volumes: volumes[entity], index }));
+    const technical = featureValues(providers.measureTechnicalAnalysisFeatures({ closes: values[entity].slice(0, index + 1), highs: highs[entity].slice(0, index + 1), lows: lows[entity].slice(0, index + 1), volumes: volumes[entity].slice(0, index + 1), index }));
     if (variant === "technical") { const result = [...basic, ...technical]; cache.set(key, result); return result; }
     const start = Math.max(1, index - graphWindow + 1);
     const histories = Object.fromEntries(entities.map((name) => [name, Array.from({ length: index - start + 1 }, (_, offset) => logReturn(values[name], start + offset - 1, start + offset))]));
@@ -44,7 +44,7 @@ function prepareFeatures(panelAssay, benchmark, graphWindow, patchSize, provider
     const enriched = [...basic, ...technical, laplacian.measurement[entity].laplacianResidual, laplacian.measurement[entity].degree, novelty.novelty, novelty.empiricalFrequency];
     cache.set(key, enriched); return enriched;
   };
-  return Object.freeze({ at, values, opens, volumes });
+  return Object.freeze({ at, values, opens, volumes, coordinates: rows.map(row => row.at) });
 }
 
 function sectionAdjustment(agentForecasts, entity, predictedAt, horizonDays, providers) {
@@ -66,11 +66,11 @@ function sectionAdjustment(agentForecasts, entity, predictedAt, horizonDays, pro
 
 function evaluateVariant({ variant, folds, features, investable, benchmark, agentForecasts, ridge, mandate, horizon, execution, initialCapital, providers }) {
   const periods = [];
-  let currentWeights = Object.fromEntries(investable.map((entity) => [entity, 0]));
+
   for (const fold of folds.folds) {
     const samples = [];
-    for (let origin = Math.max(60, fold.trainStart); origin <= fold.trainEnd; origin += 1) for (const entity of investable) {
-      samples.push({ features: features.at(origin, entity, variant), target: logReturn(features.values[entity], origin, origin + horizon) - logReturn(features.values[benchmark], origin, origin + horizon) });
+    for (let origin = Math.max(60, fold.trainStart); origin < fold.trainEnd; origin += 1) for (const entity of investable) {
+      samples.push({ features: features.at(origin, entity, variant), target: logReturn(features.opens[entity], origin + 1, origin + horizon + 1) - logReturn(features.opens[benchmark], origin + 1, origin + horizon + 1) });
     }
     const model = providers.fitDeterministicRidge({ samples, lambda: ridge }), scores = {}, uncertainty = {}, sectionAssays = {};
     for (const entity of investable) {
@@ -79,11 +79,19 @@ function evaluateVariant({ variant, folds, features, investable, benchmark, agen
       uncertainty[entity] = adjustment.uncertainty;
       if (adjustment.assay) sectionAssays[entity] = adjustment.assay;
     }
-    const allocation = providers.allocateMandatePortfolio({ scores, uncertainty, currentWeights, mandate });
-    const realizedReturns = Object.fromEntries(investable.map((entity) => [entity, features.values[entity][fold.outcome] / features.values[entity][fold.prediction] - 1]));
-    const market = Object.fromEntries(investable.map((entity) => [entity, Object.freeze({ open: features.opens[entity][fold.prediction], price: features.values[entity][fold.prediction], volume: features.volumes[entity][fold.prediction] })]));
-    periods.push(Object.freeze({ at: fold.predictedAt, outcomeAt: fold.outcomeAt, trainingThrough: fold.trainingThrough, weights: allocation.weights, realizedReturns, market: Object.freeze(market), sectionAssays: Object.freeze(sectionAssays) }));
-    currentWeights = allocation.weights;
+    // Decide after the last complete bar. Price the first possible fill
+    // at the next open, using only previous volume as a capacity estimate.
+    const entry = fold.prediction + 1, exit = fold.outcome + 1;
+    const change = name => features.opens[name][exit] / features.opens[name][entry] - 1;
+    periods.push({
+      at: fold.predictedAt, fillAt: features.coordinates[entry], outcomeAt: features.coordinates[exit],
+      allocate: currentWeights => providers.allocateMandatePortfolio({ scores, uncertainty, currentWeights, mandate }).weights,
+      benchmarkReturn: change(benchmark),
+      realizedReturns: Object.fromEntries(investable.map(name => [name, change(name)])),
+      market: Object.fromEntries(investable.map(name => [name, {
+        price: features.opens[name][entry], volume: features.volumes[name][fold.prediction],
+      }])),
+    });
   }
   const validationCount = folds.validation.length;
   return Object.freeze({
@@ -94,45 +102,16 @@ function evaluateVariant({ variant, folds, features, investable, benchmark, agen
   });
 }
 
-function formCurrentDecision({ variant, features, investable, benchmark, agentForecasts, ridge, mandate, horizon, trainingWindow, observationCount, currentWeights, providers, asOf }) {
-  const prediction = observationCount - 1, trainEnd = prediction - horizon, samples = [];
-  for (let origin = Math.max(60, trainEnd - trainingWindow + 1); origin <= trainEnd; origin += 1) for (const entity of investable) {
-    samples.push({ features: features.at(origin, entity, variant), target: logReturn(features.values[entity], origin, origin + horizon) - logReturn(features.values[benchmark], origin, origin + horizon) });
-  }
-  const model = providers.fitDeterministicRidge({ samples, lambda: ridge }), scores = {}, uncertainty = {}, sectionAssays = {};
-  for (const entity of investable) {
-    const adjustment = sectionAdjustment(agentForecasts, entity, asOf, horizon, providers);
-    scores[entity] = providers.predictDeterministicRidge(model, features.at(prediction, entity, variant)) * adjustment.multiplier;
-    uncertainty[entity] = adjustment.uncertainty;
-    if (adjustment.assay) sectionAssays[entity] = adjustment.assay;
-  }
-  const allocation = providers.allocateMandatePortfolio({ scores, uncertainty, currentWeights, mandate });
-  return Object.freeze({
-    type: "CurrentUnresolvedPortfolioDecision",
-    version: 1,
-    predictedAt: asOf,
-    trainingThroughIndex: trainEnd,
-    horizonDays: horizon,
-    scores: Object.freeze(scores),
-    uncertainty: Object.freeze(uncertainty),
-    targetWeights: allocation.weights,
-    cashWeight: allocation.cashWeight,
-    turnover: allocation.turnover,
-    sectionAssays: Object.freeze(sectionAssays),
-    model: Object.freeze({ type: model.type, version: model.version, width: model.width, lambda: model.lambda, centers: model.centers, scales: model.scales, coefficients: model.coefficients }),
-    outcomeResolved: false,
-    effect: "target-weights-only",
-  });
-}
-
 export function createCausalPortfolioLearningCircuit({ recordResult, providers }) {
   if (typeof recordResult !== "function" || !providers || REQUIRED.some((name) => typeof providers[name] !== "function")) throw new TypeError("explicit-child-providers-and-independent-recorder-required");
   return async function run({ barsBySymbol, benchmark = "SPY", asOf, agentForecasts = [], currentWeights = {}, mandate, config = {} } = {}) {
     if (!mandate || mandate.type !== "PortfolioAllocationMandate") throw new TypeError("allocation-mandate-required");
     const panel = providers.assayCausalPanel({ seriesByEntity: marketSeries(barsBySymbol), asOf, minimumEntities: 3, minimumObservations: 180 });
+    if (!panel.complete || panel.panel.some(row => Object.values(row.values).some(v => v.availableAt > row.at)))
+      throw new TypeError('historical-panel-incomplete-or-late');
     if (!panel.entities.includes(benchmark)) throw new TypeError("benchmark-absent");
     const horizon = Number(config.horizon ?? 5), investable = panel.entities.filter((entity) => entity !== benchmark);
-    const folds = providers.formPurgedWalkForwardFolds({ coordinates: panel.panel.map(({ at }) => at), warmup: Number(config.warmup ?? 252), horizon, cadence: Number(config.cadence ?? horizon), trainingWindow: Number(config.trainingWindow ?? 504), validationFraction: Number(config.validationFraction ?? 0.5) });
+    const folds = providers.formPurgedWalkForwardFolds({ coordinates: panel.panel.slice(0, -1).map(({ at }) => at), warmup: Number(config.warmup ?? 252), horizon, cadence: Number(config.cadence ?? horizon), trainingWindow: Number(config.trainingWindow ?? 504), validationFraction: Number(config.validationFraction ?? 0.5) });
     const features = prepareFeatures(panel, benchmark, Number(config.graphWindow ?? 60), Number(config.patchSize ?? 5), providers);
     const common = { folds, features, investable, benchmark, agentForecasts, ridge: Number(config.ridge ?? 1), mandate, horizon, initialCapital: Number(config.initialCapital ?? 100_000), execution: Object.freeze({ spreadBps: Number(config.spreadBps ?? 4), impactBpsAtFullParticipation: Number(config.impactBpsAtFullParticipation ?? 25), maximumParticipationRate: Number(config.maximumParticipationRate ?? 0.1), latencyFractionOfBar: Number(config.latencyFractionOfBar ?? 0.1), minimumOrderNotional: Number(config.minimumOrderNotional ?? 1) }), providers };
     if (config.compareSignedTransport !== undefined && typeof config.compareSignedTransport !== "boolean")
@@ -158,18 +137,19 @@ export function createCausalPortfolioLearningCircuit({ recordResult, providers }
       ],
       policy: { metric: "informationRatio", direction: "maximize", maximumHoldoutDrawdown: Number(config.maximumHoldoutDrawdown ?? mandate.maximumDrawdown ?? 1) },
     });
-    const selectedName = tournament.selectedUsingValidationOnly.endsWith("obsmetrologia-signed-transport")
-      ? "obsmetrologiaSigned"
-      : tournament.selectedUsingValidationOnly.endsWith("obsmetrologia-technical") ? "obsmetrologiaTechnical"
-      : tournament.selectedUsingValidationOnly.endsWith("technical-analysis") ? "technical" : "baseline";
-    const currentDecision = formCurrentDecision({ variant: selectedName, features, investable, benchmark, agentForecasts, ridge: common.ridge, mandate, horizon, trainingWindow: Number(config.trainingWindow ?? 504), observationCount: panel.panel.length, currentWeights, providers, asOf: panel.asOf });
+    const reasons = [];
+    if (!tournament.selectionPolicySatisfied) reasons.push('failed-selection-policy');
+    if (Date.parse(asOf) - Date.parse(panel.panel.at(-1).at) > 4 * 86400000) reasons.push('stale-panel');
+    // A research run is never a promotion. Prospective orders use the
+    // independently recorded experiment, current book and authority.
+    const currentDecision = { action: 'abstain', reasons: [...reasons, 'historical-evaluation-only'] };
     const result = Object.freeze({
       type: "InstitutionalCausalPortfolioLearningResult",
       version: 1,
       asOf: panel.asOf,
       benchmark,
       entities: panel.entities,
-      panelAssay: Object.freeze({ leakageDetected: panel.leakageDetected, observations: panel.panel.length }),
+      panelAssay: Object.freeze({ complete: panel.complete, observations: panel.panel.length }),
       folds: Object.freeze({ purge: folds.purge, count: folds.folds.length, validationCount: folds.validation.length, holdoutCount: folds.holdout.length }),
       tournament,
       evaluations: Object.freeze(Object.fromEntries(Object.entries(variants).map(([name, value]) => [name, Object.freeze({ validation: value.validation.metrics, holdout: value.holdout.metrics, full: value.full.metrics })]))),
@@ -186,7 +166,7 @@ export function createCausalPortfolioLearningCircuit({ recordResult, providers }
         obsmetrologiaIncrementalEdgeObserved: variants.obsmetrologiaTechnical.holdout.metrics.informationRatio >
           variants.technical.holdout.metrics.informationRatio,
       }),
-      effect: "model-evaluation-and-target-weights-only",
+      effect: "model-evaluation-only",
     });
     const receipt = await recordResult({ type: "institutional-causal-portfolio-learning-completed", value: result, recordedAt: panel.asOf });
     if (!receipt?.id && !receipt?.graph && !receipt?.recordReceipt) throw new TypeError("independent-result-record-receipt-required");

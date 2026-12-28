@@ -2,7 +2,7 @@ const REQUIRED = ["assayCausalPanel", "measureReturnRiskFeatures", "measureTechn
 const logReturn = (values, from, to) => Math.log(values[to] / values[from]);
 function marketSeries(barsBySymbol) {
   return Object.fromEntries(Object.entries(barsBySymbol).map(([symbol, bars]) => [symbol, bars.map((bar) => ({
-    at: bar.at, value: bar.close, auxiliary: { high: bar.high ?? bar.close, low: bar.low ?? bar.close, volume: bar.volume ?? 0, reference: bar.vwap ?? bar.close }
+    at: bar.at, availableAt: bar.availableAt, value: bar.close, auxiliary: { high: bar.high ?? bar.close, low: bar.low ?? bar.close, volume: bar.volume ?? 0, reference: bar.vwap ?? bar.close }
   }))]));
 }
 
@@ -11,6 +11,8 @@ export function createCausalFeatureFrameService({ providers }) {
   return function formFrames({ barsBySymbol, benchmark = "SPY", asOf, graphWindow = 60, patchSize = 5 } = {}) {
     if (!Number.isInteger(graphWindow) || graphWindow < 20 || !Number.isInteger(patchSize) || patchSize < 1) throw new TypeError("feature-frame-bounds-invalid");
     const panel = providers.assayCausalPanel({ seriesByEntity: marketSeries(barsBySymbol), asOf, minimumEntities: 3, minimumObservations: Math.max(180, graphWindow + 61) });
+    if (!panel.complete || panel.panel.some(row => Object.values(row.values).some(v => v.availableAt > row.at)))
+      throw new TypeError('feature-panel-incomplete-or-late');
     if (!panel.entities.includes(benchmark)) throw new TypeError("feature-frame-benchmark-absent");
     const values = Object.fromEntries(panel.entities.map((entity) => [entity, panel.panel.map((row) => row.values[entity].value)]));
     const volumes = Object.fromEntries(panel.entities.map((entity) => [entity, panel.panel.map((row) => row.values[entity].auxiliary.volume)]));
@@ -30,8 +32,8 @@ export function createCausalFeatureFrameService({ providers }) {
       });
       const novelty = providers.measureCausalPatchNovelty({ tokens, patchSize });
       const features = Object.fromEntries(panel.entities.filter((entity) => entity !== benchmark).map((entity) => {
-        const basic = providers.measureReturnRiskFeatures({ entityValues: values[entity], benchmarkValues: values[benchmark], volumes: volumes[entity], referenceValues: references[entity], index }).features;
-        const technical = providers.measureTechnicalAnalysisFeatures({ closes: values[entity], highs: highs[entity], lows: lows[entity], volumes: volumes[entity], index }).features;
+        const basic = providers.measureReturnRiskFeatures({ entityValues: values[entity].slice(0, index + 1), benchmarkValues: values[benchmark].slice(0, index + 1), volumes: volumes[entity].slice(0, index + 1), referenceValues: references[entity].slice(0, index + 1), index }).features;
+        const technical = providers.measureTechnicalAnalysisFeatures({ closes: values[entity].slice(0, index + 1), highs: highs[entity].slice(0, index + 1), lows: lows[entity].slice(0, index + 1), volumes: volumes[entity].slice(0, index + 1), index }).features;
         const local = laplacian.measurement[entity];
         return [entity, Object.freeze({
           ...basic,

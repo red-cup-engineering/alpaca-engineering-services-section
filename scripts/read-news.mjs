@@ -39,8 +39,8 @@ export function createAlpacaNewsReadService(env = process.env, {
   recordObservation,
   now = () => new Date().toISOString(),
 } = {}) {
-  const apiKey = required(env.ALPACA_ACCOUNT_ESTHER_PAPER_TRADING_KEY, "ALPACA_ACCOUNT_ESTHER_PAPER_TRADING_KEY");
-  const apiSecret = required(env.ALPACA_ACCOUNT_ESTHER_PAPER_TRADING_SECRET, "ALPACA_ACCOUNT_ESTHER_PAPER_TRADING_SECRET");
+  const apiKey = required(env.APCA_API_KEY_ID, "APCA_API_KEY_ID");
+  const apiSecret = required(env.APCA_API_SECRET_KEY, "APCA_API_SECRET_KEY");
   if (typeof fetchImpl !== "function" || typeof recordObservation !== "function") throw new TypeError("news-transport-and-recorder-required");
 
   const readNews = async ({ symbols, start, end = now(), maximumArticles = 200, includeContent = false } = {}) => {
@@ -75,7 +75,7 @@ export function createAlpacaNewsReadService(env = process.env, {
       if (url.origin !== ORIGIN || url.protocol !== "https:") throw new TypeError("news-origin-refused");
 
       const response = await fetchImpl(url, {
-        method: "GET",
+        method: "GET", redirect: "error",
         headers: {
           "APCA-API-KEY-ID": apiKey,
           "APCA-API-SECRET-KEY": apiSecret,

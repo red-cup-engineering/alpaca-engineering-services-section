@@ -13,13 +13,18 @@ const identify = (body) => ({ id: identifyJsonSemanticContent({
 const reference = (value, label) => { if (typeof value !== "string" || value.trim() === "") throw new TypeError(`${label}-required`); return value; };
 
 const successfulReceipt = (receipt) => Number.isInteger(receipt?.status) && receipt.status >= 200 && receipt.status < 300;
+const decimal = (value, label) => {
+  if (!(typeof value === 'number' || (typeof value === 'string' && /^-?\d+(?:\.\d+)?$/u.test(value)))
+      || !Number.isFinite(Number(value))) throw new TypeError(label + '-invalid');
+  return Number(value);
+};
 const money = (value, label) => {
-  const amount = Number(value);
+  const amount = decimal(value, label);
   if (!Number.isFinite(amount) || amount < 0) throw new TypeError(`${label}-invalid`);
   return amount;
 };
 const marketValue = (position) => {
-  const amount = Number(position?.market_value ?? position?.marketValue);
+  const amount = decimal(position?.market_value ?? position?.marketValue, 'position-market-value');
   if (!Number.isFinite(amount)) throw new TypeError("position-market-value-invalid");
   return amount;
 };

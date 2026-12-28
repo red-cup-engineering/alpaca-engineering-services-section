@@ -1,121 +1,70 @@
-import { EMPTY_WITNESS_ROOT, identifyJsonSemanticContent } from "@red-cup-engineering/computer-code-engine/semiotic-expression-notation/semantic-content-identity";
+import { createHash } from 'node:crypto';
 
-const identified = (value) => Object.freeze({ id: identifyJsonSemanticContent({ objectKind: "brokerage.alpaca-market-data-read.record", value, witnessRoot: EMPTY_WITNESS_ROOT }).id, ...value });
-
-const ORIGIN = "https://data.alpaca.markets";
-const secretKey = /^(?:authorization|api[-_]?key(?:[-_]?id)?|api[-_]?secret(?:[-_]?key)?|secret|token|password|private[-_]?key)$/iu;
-const scrub = (value, seen = new Set()) => !value || typeof value !== "object"
-  ? value
-  : seen.has(value)
-    ? null
-    : (seen.add(value), Array.isArray(value)
-      ? value.map((member) => scrub(member, seen))
-      : Object.fromEntries(Object.entries(value)
-        .filter(([key]) => !secretKey.test(key))
-        .map(([key, member]) => [key, scrub(member, seen)])));
-const required = (value, label) => {
-  if (typeof value !== "string" || !value.trim()) throw new TypeError(`${label}-required`);
-  return value;
+const digest = value => createHash('sha256').update(value).digest('hex');
+const time = value => {
+  if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) throw new TypeError('invalid-bar-clock');
+  return Date.parse(value);
 };
+function daily(row, start, end, prior, availableAt, source) {
+  const t = time(row.t);
+  const { o: open, h: high, l: low, c: close, v: volume, vw: vwap, n: tradeCount } = row;
+  if (t < start || t > end || t <= prior || ![open, high, low, close, vwap].every(n => Number.isFinite(n) && n > 0)
+      || low > Math.min(open, close) || high < Math.max(open, close)
+      || !Number.isSafeInteger(volume) || volume < 0 || !Number.isSafeInteger(tradeCount) || tradeCount < 0)
+    throw new TypeError('invalid-or-unordered-daily-bar');
+  return Object.freeze({ at: new Date(t).toISOString(), availableAt, source, open, high, low, close, volume, tradeCount, vwap });
+}
 
-export function createAlpacaHistoricalBarsService(env = process.env, {
-  fetchImpl = fetch,
-  recordObservation,
-  now = () => new Date().toISOString(),
+// Daily bar timestamps are interval labels. A backfill is only known at receipt.
+// Never substitute the start of the session for publication or receipt time.
+export function createAlpacaHistoricalBarsService({ APCA_API_KEY_ID: key, APCA_API_SECRET_KEY: secret }, {
+  fetchImpl = fetch, recordObservation, now = () => new Date().toISOString(),
 } = {}) {
-  const apiKey = required(
-    env.ALPACA_ACCOUNT_ESTHER_PAPER_TRADING_KEY,
-    "ALPACA_ACCOUNT_ESTHER_PAPER_TRADING_KEY",
-  );
-  const apiSecret = required(
-    env.ALPACA_ACCOUNT_ESTHER_PAPER_TRADING_SECRET,
-    "ALPACA_ACCOUNT_ESTHER_PAPER_TRADING_SECRET",
-  );
-  if (typeof fetchImpl !== "function" || typeof recordObservation !== "function") {
-    throw new TypeError("market-data-transport-and-recorder-required");
+  if (![key, secret].every(v => typeof v === 'string' && v.trim()) || typeof recordObservation !== 'function')
+    throw new TypeError('account-data-access-required');
+  async function readDailyBars({ symbols, start, end = now(), feed = 'iex', adjustment = 'raw' }) {
+    const from = time(start), until = time(end), started = time(now());
+    if (from >= until || until > started || !['iex','sip'].includes(feed) || adjustment !== 'raw'
+        || !Array.isArray(symbols) || !symbols.length || symbols.length > 100
+        || symbols.some(s => !/^[A-Z][A-Z.-]{0,9}$/u.test(s))) throw new TypeError('invalid-stock-window');
+    const universe = [...new Set(symbols)].sort();
+    const bars = Object.fromEntries(universe.map(s => [s, []]));
+    const url = new URL('https://data.alpaca.markets/v2/stocks/bars');
+    url.search = new URLSearchParams({ symbols: universe.join(','), start, end, feed, adjustment,
+      timeframe: '1Day', sort: 'asc', limit: '10000' });
+    const tokens = new Set(), pages = [];
+    let priorTime = started;
+    for (;;) {
+      if (pages.length >= 100) throw new RangeError('bar-page-budget-exhausted');
+      const response = await fetchImpl(new URL(url), { method: 'GET', redirect: 'error',
+        headers: { 'APCA-API-KEY-ID': key, 'APCA-API-SECRET-KEY': secret } });
+      if (!response.ok) throw new Error('bar-read-refused-' + response.status);
+      const bytes = Buffer.from(await response.arrayBuffer());
+      const availableAt = now(), source = digest(bytes);
+      if (bytes.length > 8_000_000 || time(availableAt) < priorTime) throw new TypeError('bar-page-invalid');
+      priorTime = time(availableAt);
+      const page = JSON.parse(bytes);
+      if (!page.bars || typeof page.bars !== 'object' || Array.isArray(page.bars)) throw new TypeError('bar-page-invalid');
+      for (const [symbol, rows] of Object.entries(page.bars)) {
+        const series = bars[symbol];
+        if (!Object.hasOwn(bars, symbol) || !Array.isArray(rows)) throw new TypeError('unexpected-bar-symbol');
+        for (const row of rows) series.push(daily(row, from, until, series.length ? Date.parse(series.at(-1).at) : -Infinity, availableAt, source));
+      }
+      pages.push({ source, availableAt, requestId: response.headers.get('x-request-id'), bytes: bytes.toString('base64') });
+      const token = page.next_page_token;
+      if (token == null || token === '') break;
+      if (typeof token !== 'string' || token.length > 4096 || tokens.has(token)) throw new TypeError('invalid-bar-cursor');
+      tokens.add(token);
+      url.searchParams.set('page_token', token);
+    }
+    if (universe.some(s => !bars[s].length)) throw new TypeError('incomplete-bar-universe');
+    const manifest = { symbols: universe, start, end, feed, adjustment, pages: pages.map(({bytes, ...meta}) => meta) };
+    const receipt = { ...manifest, id: digest(JSON.stringify(manifest)), bars, observedAt: pages.at(-1).availableAt,
+      type: 'AlpacaHistoricalBarsObservation', version: 3, orderEffect: false };
+    const book = await recordObservation({ type: 'alpaca-historical-bars-observed', value: receipt,
+      sourcePages: pages, recordedAt: receipt.observedAt });
+    if (!book?.id && !book?.graph && !book?.recordReceipt) throw new TypeError('missing-bar-receipt');
+    return { ...receipt, independentBooksReceipt: book };
   }
-  const readDailyBars = async ({
-    symbols = ["BLK", "SPY"],
-    start,
-    end = now(),
-    feed = "iex",
-    adjustment = "all",
-  } = {}) => {
-    if (
-      !Array.isArray(symbols) ||
-      symbols.length < 1 ||
-      symbols.some((symbol) => !/^[A-Z][A-Z.-]{0,9}$/u.test(symbol)) ||
-      !Number.isFinite(Date.parse(start)) ||
-      !Number.isFinite(Date.parse(end)) ||
-      Date.parse(start) >= Date.parse(end) ||
-      !["iex", "sip"].includes(feed) ||
-      !["raw", "split", "dividend", "all"].includes(adjustment)
-    ) throw new TypeError("historical-bars-request-invalid");
-    const url = new URL("/v2/stocks/bars", ORIGIN);
-    url.searchParams.set("symbols", [...new Set(symbols)].sort().join(","));
-    url.searchParams.set("timeframe", "1Day");
-    url.searchParams.set("start", new Date(start).toISOString());
-    url.searchParams.set("end", new Date(end).toISOString());
-    url.searchParams.set("limit", "10000");
-    url.searchParams.set("adjustment", adjustment);
-    url.searchParams.set("feed", feed);
-    if (url.origin !== ORIGIN || url.protocol !== "https:") {
-      throw new TypeError("market-data-origin-refused");
-    }
-    const response = await fetchImpl(url, {
-      method: "GET",
-      headers: {
-        "APCA-API-KEY-ID": apiKey,
-        "APCA-API-SECRET-KEY": apiSecret,
-        Accept: "application/json",
-      },
-    });
-    if (!response.ok) throw new Error(`alpaca-market-data-refused:${response.status}`);
-    const payload = await response.json();
-    const bars = Object.fromEntries(symbols.map((symbol) => [
-      symbol,
-      (payload?.bars?.[symbol] ?? []).map((bar) => Object.freeze({
-        at: new Date(bar.t).toISOString(),
-        open: Number(bar.o),
-        high: Number(bar.h),
-        low: Number(bar.l),
-        close: Number(bar.c),
-        volume: Number(bar.v),
-        tradeCount: Number(bar.n),
-        vwap: Number(bar.vw),
-      })),
-    ]));
-    if (symbols.some((symbol) => bars[symbol].length === 0 ||
-      bars[symbol].some((bar) => ![bar.open, bar.high, bar.low, bar.close].every((value) => Number.isFinite(value) && value > 0) || bar.low > bar.high || bar.close < bar.low || bar.close > bar.high))) {
-      throw new TypeError("alpaca-market-data-payload-invalid");
-    }
-    const receipt = identified(scrub({
-      type: "AlpacaHistoricalBarsObservation",
-      version: 2,
-      symbols: [...new Set(symbols)].sort(),
-      start: new Date(start).toISOString(),
-      end: new Date(end).toISOString(),
-      feed,
-      adjustment,
-      bars,
-      venueRequestId: response.headers?.get?.("x-request-id") ?? null,
-      observedAt: now(),
-      requestMethod: "GET",
-      orderEffect: false,
-      secretBytesReturned: false,
-    }));
-    const book = await recordObservation({
-      type: "alpaca-historical-bars-observed",
-      value: receipt,
-      recordedAt: receipt.observedAt,
-    });
-    if (!book?.id && !book?.graph && !book?.recordReceipt) {
-      throw new TypeError("market-data-independent-book-receipt-required");
-    }
-    return Object.freeze({ ...receipt, independentBooksReceipt: scrub(book) });
-  };
-  return Object.freeze({
-    originatingActor: "urn:ame:alpaca-market-data-read-service",
-    readDailyBars,
-  });
+  return { readDailyBars };
 }

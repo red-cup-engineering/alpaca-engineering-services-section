@@ -68,8 +68,6 @@
     "./frames": "./scripts/frames.mjs",
     "./circuit": "./scripts/circuit.mjs",
     "./compose-context": "./scripts/compose-context.mjs",
-    "./simulate": "./scripts/simulate.mjs",
-    "./run-shadow-assay": "./scripts/run-shadow-assay.mjs",
     "./metered-payment": "./scripts/metered-payment.mjs",
     "./technical-analysis-feature-measure": "./scripts/technical-analysis-feature-measure.mjs",
     "./settlement-provider": "./scripts/settlement-provider.mjs",
