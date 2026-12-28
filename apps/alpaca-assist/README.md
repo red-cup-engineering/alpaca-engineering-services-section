@@ -16,3 +16,10 @@ cash, positions and orders. It never sends a broker key to a chat model.
 This process has read access only. No administrator action is required for
 onboarding. The independent Alpaca engine's execution mandate, books and
 custody are separate from customer connections.
+
+The scheduled study observes AAPL, AMD, JPM and MSFT during the 10 AM
+New York hour and records the largest opening lag against SPY. It reads
+asset status, contemporaneous news counts and IEX quotes, tracks a later
+entry quote and scores a 30-minute forecast against SPY. A one basis point
+cost on each side is a simulation assumption. This fixed prospective sample
+does not represent the entire equity market.

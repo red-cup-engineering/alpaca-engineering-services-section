@@ -1,5 +1,5 @@
 import { listenInvitedAssist } from '@red-cup-engineering/assist/web/invited-host';
 import { createAlpacaAssistHostedApplication } from '../src/application.mjs';
+import { runFinancialService } from '@red-cup-engineering/assist/web/financial-research';
 
-const listener = await listenInvitedAssist(createAlpacaAssistHostedApplication(), Number(process.env.PORT));
-console.log('Alpaca ASSIST listening on 127.0.0.1:' + listener.port);
+await runFinancialService(createAlpacaAssistHostedApplication(), listenInvitedAssist, Number(process.env.PORT), process.argv[2]);

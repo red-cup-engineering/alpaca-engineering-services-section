@@ -22,6 +22,7 @@
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
+    "@red-cup-engineering/financial-brokerage-engine": "0.1.5-dev.0 || ^0.1.5",
     "@red-cup-engineering/alpaca-engine": "0.1.5-dev.0 || ^0.1.5",
     "@red-cup-engineering/assist": "0.9.6-dev.0 || ^0.9.6",
     "@red-cup-engineering/tufte": "0.22.29-dev.0 || ^0.22.29"
