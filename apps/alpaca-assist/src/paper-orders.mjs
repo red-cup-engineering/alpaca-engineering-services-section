@@ -40,7 +40,7 @@ export function paperOrders({ secret, snapshot, current, fetchImpl = fetch }) {
     const q = book(symbol, quotes[symbol]);
     guard(q.ask > q.bid && q.bid > 0 && q.bidSize >= 1 && q.askSize >= 1);
     return { price: side === 'buy' ? q.ask : Math.floor(q.bid / 10000) * 10000, at: q.time,
-      cash: Math.min(money(account.cash), money(account.buying_power)) };
+      cash: money(account.cash), available: money(account.buying_power) };
   }
   async function submit({ request: client, symbol, status, limit }) {
     guard(equityStudy.spec.names.includes(symbol) && ['entry-unknown', 'exit-unknown'].includes(status));
