@@ -1,5 +1,5 @@
 import { semanticIdOf } from "@red-cup-engineering/computer-code-engine/semiotic-expression-notation/semantic-content-identity";
-import { refuseCredentials } from "@red-cup-engineering/financial-brokerage-engine/principal-contract";
+import { rejectCredentials } from "@red-cup-engineering/venue-algebra/record";
 const semanticId = semanticIdOf("brokerage.principal-brokerage-interface.record");
 const identify = body => ({ id: semanticId(body), ...body });
 const text = (value, label) => {
@@ -10,7 +10,7 @@ const text = (value, label) => {
 // This deliberately precedes a service contract: it can establish only the
 // readonly facts needed to price a later mandate, never capital or order power.
 export function formPrincipalPaperAccountObservationAuthorization({ offer, acceptanceReference, accountAlias, credentialReference, validUntil, now = new Date().toISOString() }) {
-  refuseCredentials({ offer, acceptanceReference, accountAlias, credentialReference, validUntil, now });
+  rejectCredentials({ offer, acceptanceReference, accountAlias, credentialReference, validUntil, now });
   if (offer?.type !== "PrincipalBrokerageOnboardingOffer" || offer.venue !== "alpaca-trading-paper" || offer.sponsored !== true) throw new TypeError("sponsored-paper-onboarding-offer-required");
   if (!offer.scopes?.includes("account:read") || !offer.scopes?.includes("positions:read")) throw new TypeError("paper-observation-scopes-unavailable");
   const issued = Date.parse(now), expiry = Date.parse(validUntil), offerExpiry = Date.parse(offer.validUntil);

@@ -17,7 +17,7 @@ import { SOVEREIGN_CIRCUIT_INTERFACE_EXTENSION } from "@red-cup-engineering/a2a-
 import { normalizeDeltaPacket, renderDeterministicReportGraphic } from "./report-graphic/deterministic-report-graphic.mjs";
 import { formIssuerEvidencePacket, validateIssuerEvidenceRequest } from "@red-cup-engineering/issuer-research-media-service";
 import { formAggressivePortfolioIntent, validateAggressivePortfolioIntentRequest } from "@red-cup-engineering/alpha-portfolio-order-intent-service";
-import { normalizeAlpacaSnapshot, reconcileSnapshots } from "@red-cup-engineering/account-evidence-reconciliation-service";
+import { reconcileAccountEvidence, validateReconciliationRequest } from "@red-cup-engineering/account-evidence-reconciliation-service";
 import { createStrategySynthesisProvider } from "./strategy-synthesis-provider.mjs";
 import { createAlpacaPrincipalAccountReadService } from "@red-cup-engineering/alpaca-engine/principal-account-read";
 import { createMarketEventRecorder } from "@red-cup-engineering/financial-brokerage-engine";
@@ -173,15 +173,10 @@ export function createPaperIntentProvider() {
   });
 }
 
-function normalizedSnapshot(value) {
-  return value?.type === "NormalizedBrokerageAccountSnapshot" ? value : normalizeAlpacaSnapshot(value);
-}
-
 export function createAccountReconciliationProvider() {
-  const normalizeRequest = (request) => ({ expected: normalizedSnapshot(request?.expected), observed: normalizedSnapshot(request?.observed), ...(request?.tolerances ? { tolerances: request.tolerances } : {}) });
-  return decorateProvider((request) => reconcileSnapshots(normalizeRequest(request)), {
+  return decorateProvider((request) => reconcileAccountEvidence(request), {
     actor: "urn:ame:account-evidence-reconciliation-service",
-    preflight: async (request) => { reconcileSnapshots(normalizeRequest(request)); },
+    preflight: async (request) => { validateReconciliationRequest(request); },
     evidence: (_request, output) => [{ uri: `urn:brokerage:account-reconciliation:${encodeURIComponent(output.accountReference)}`, digest: output.id }],
   });
 }

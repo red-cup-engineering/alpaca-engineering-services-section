@@ -1,5 +1,5 @@
-import { formIssuerEvidencePacket, validateIssuerEvidenceRequest } from "@red-cup-engineering/alpaca-engineering-services-section/evidence-packet";
-import { normalizeAlpacaSnapshot, reconcileSnapshots, validateReconciliationRequest } from "@red-cup-engineering/account-evidence-reconciliation-service";
+import { formIssuerEvidencePacket, validateIssuerEvidenceRequest } from "@red-cup-engineering/issuer-research-media-service";
+import { reconcileAccountEvidence, validateReconciliationRequest } from "@red-cup-engineering/account-evidence-reconciliation-service";
 import { formAggressivePortfolioIntent, validateAggressivePortfolioIntentRequest } from "@red-cup-engineering/alpha-portfolio-order-intent-service";
 import { evaluateBlkAccumulationStrategy } from "@red-cup-engineering/obsmetrologia-blk-accumulation-strategy-service";
 
@@ -31,7 +31,6 @@ function offeredProvider({ actor, preflight, execute, externalEvidence }) {
   return Object.freeze(callable);
 }
 const packets = (request) => (request.evidencePackets ?? []).map((packet) => packet.type === "IssuerEvidencePacket" ? packet : formIssuerEvidencePacket(packet));
-const normalizeReconciliation = ({ expected, observed, tolerances } = {}) => ({ expected: normalizeAlpacaSnapshot(expected), observed: normalizeAlpacaSnapshot(observed), tolerances });
 const packetEvidence = (request) => packets(request).flatMap((packet) => packet.sources.map(({ uri, digest }) => ({ uri, digest })));
 
 export function createBrokerageProductProviders({ alpacaRead, marketDataService } = {}) {
@@ -41,8 +40,8 @@ export function createBrokerageProductProviders({ alpacaRead, marketDataService 
     preflight: (request) => validateAggressivePortfolioIntentRequest({ ...request, evidencePackets: packets(request) }),
     execute: (request) => formAggressivePortfolioIntent({ ...request, evidencePackets: packets(request) }), externalEvidence: packetEvidence });
   const reconciliation = offeredProvider({ actor: "urn:ame:account-evidence-reconciliation-service",
-    preflight: (request) => validateReconciliationRequest(normalizeReconciliation(request)),
-    execute: (request) => reconcileSnapshots(normalizeReconciliation(request)),
+    preflight: validateReconciliationRequest,
+    execute: reconcileAccountEvidence,
     externalEvidence: ({ expected, observed }) => [expected.source, observed.source].map(({ uri, digest }) => ({ uri, digest })) });
   const providers = {
     issuer,

@@ -33,8 +33,8 @@ trading controls resolve the signed-in Person's current brokerage binding throug
 existing contract and revocable grant with `alpaca-engine --bind-person`.
 The public catalogue supplies no account or order authority.
 
-Actual orders pass through `alpaca-engine` and the shared brokerage custody,
-execution, and venue providers. Current private contract, grant, and intent
+Actual orders pass through `alpaca-engine` and its custody, execution and venue
+modules in `apps/alpaca-engine/src/venue`. Current private contract, grant, and intent
 records select the account and paper or live venue. Credentials in a process
 environment do not select an execution mode. Stable client order IDs preserve
 retry identity; uncertain effects remain pending until reconciled.

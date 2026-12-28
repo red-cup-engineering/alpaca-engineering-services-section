@@ -1,8 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
 import { observeBrokerageAccount, requireBrokerageReadAccess } from '@red-cup-engineering/financial-brokerage-engine/account-observation';
-import { requirePaperObservationAuthorization } from '@red-cup-engineering/brokerage-authority-custody-service';
-import { createAlpacaAdapter } from '@red-cup-engineering/pluggable-venue-adapter-service/alpaca';
-import { clean } from '@red-cup-engineering/pluggable-venue-adapter-service/venue-record';
+import { requirePaperObservationAuthorization } from './venue/custody.mjs';
+import { createAlpacaAdapter } from './venue/adapter.mjs';
+import { clean } from '@red-cup-engineering/venue-algebra/record';
 import { semanticIdOf } from '@red-cup-engineering/computer-code-engine/semiotic-expression-notation/semantic-content-identity';
 import { resolveAlpacaAssistGrant } from './assist-account.mjs';
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createAlpacaPrincipalAccountReadService } from '@red-cup-engineering/alpaca-engine/principal-account-read';
-import { createBrokerageAuthorityCustody } from '@red-cup-engineering/brokerage-authority-custody-service';
+import { createBrokerageAuthorityCustody } from '@red-cup-engineering/alpaca-engine/custody';
 import { formPrincipalOnboardingOffer } from '@red-cup-engineering/financial-brokerage-engine/principal-contract';
 import { formPrincipalPaperAccountObservationAuthorization }
   from '@red-cup-engineering/principal-brokerage-interface';

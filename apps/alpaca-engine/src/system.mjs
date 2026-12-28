@@ -4,9 +4,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 // capabilities without accepting broker secrets or a caller-selected mode.
 import { formAggressivePortfolioIntent } from '@red-cup-engineering/alpha-portfolio-order-intent-service';
 import { allocationsFor } from '@red-cup-engineering/mandate-portfolio-allocation-service/market-game';
-import { createBrokerageAuthorityCustody } from "@red-cup-engineering/brokerage-authority-custody-service";
-import { createAlpacaAdapter } from "@red-cup-engineering/pluggable-venue-adapter-service/alpaca";
-import { createAlpacaExecutionProvider } from "@red-cup-engineering/brokerage-execution-transport-service";
+import { createBrokerageAuthorityCustody } from "./venue/custody.mjs";
+import { createAlpacaAdapter } from "./venue/adapter.mjs";
+import { createAlpacaExecutionProvider } from "./venue/execute-intent.mjs";
 import { createAlpacaPrincipalAccountReadService } from "./principal-account-read.mjs";
 import { createMandatedPortfolioService } from "./portfolio.mjs";
 import { createStockBrokerageRouteSelector } from '@red-cup-engineering/stock-brokerage-engine';

@@ -7,7 +7,9 @@
 [![Tips welcome](https://img.shields.io/badge/tips-welcome-d4a017)](https://github.com/561-group/.github/blob/main/TIPS.md)
 <!-- 561-group-standards:badges:end -->
 
-Custody-bound Alpaca observation, mandate-limited actuation and recorded reconciliation through the shared venue providers.
+The engine owns the Alpaca adapter, credential custody and [execution](specifications/execution.md).
+It supplies the reader to the financial brokerage engine. Venue algebra defines
+the operations and validates the resulting receipts.
 
 The same engine runs a portfolio mandate for any authorized Alpaca principal.
 The caller supplies a private mandate record reference. The engine loads the
