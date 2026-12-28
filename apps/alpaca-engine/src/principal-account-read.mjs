@@ -9,6 +9,24 @@ import { resolveAlpacaAssistGrant } from './assist-account.mjs';
 const identify = semanticIdOf('brokerage.alpaca-principal-account-read.record');
 const resources = ['account', 'positions'];
 
+// Keep the independently recorded receipt intact through portfolio planning.
+// A paper discovery receipt has no grant and cannot satisfy a mandate.
+export function requireAlpacaAccountObservation(receipt, { contract, authorityGrant, now }) {
+  const binding = requireBrokerageReadAccess({ contract, grant: authorityGrant }, resources, Date.parse(now));
+  if (receipt?.type !== 'PrincipalAlpacaAccountObservationReceipt' || receipt.version !== 1
+      || receipt.authorityGrant !== binding.grant || receipt.principal !== binding.principal
+      || receipt.venue !== binding.venue || receipt.accountReference !== binding.accountReference
+      || receipt.account?.payload?.id !== binding.accountReference || !Array.isArray(receipt.positions?.payload)
+      || !Number.isFinite(Date.parse(receipt.observedAt)) || Date.parse(receipt.observedAt) > Date.parse(now)) {
+    throw new TypeError('current-contract-bound-broker-observation-required');
+  }
+  const { id, independentBooksReceipt: book, ...body } = receipt;
+  if ((!book?.id && !book?.graph && !book?.recordReceipt) || id !== identify(body)) {
+    throw new TypeError('independently-recorded-principal-alpaca-observation-required');
+  }
+  return receipt;
+}
+
 // Resolvers are host-owned and scoped to the customer. A paper permission
 // precedes account discovery. A grant always requires its actual contract.
 export function createAlpacaPrincipalAccountReadService({

@@ -6,10 +6,7 @@ import { formAggressivePortfolioIntent } from '@red-cup-engineering/alpha-portfo
 import { allocationsFor } from '@red-cup-engineering/mandate-portfolio-allocation-service/market-game';
 import { createBrokerageAuthorityCustody } from "@red-cup-engineering/brokerage-authority-custody-service";
 import { createAlpacaAdapter } from "@red-cup-engineering/pluggable-venue-adapter-service/alpaca";
-import {
-  createLiveExecutionAndReconciliationProvider,
-  createPaperExecutionAndReconciliationProvider,
-} from "@red-cup-engineering/brokerage-execution-transport-service";
+import { createAlpacaExecutionProvider } from "@red-cup-engineering/brokerage-execution-transport-service";
 import { createAlpacaPrincipalAccountReadService } from "./principal-account-read.mjs";
 import { createMandatedPortfolioService } from "./portfolio.mjs";
 import { createStockBrokerageRouteSelector } from '@red-cup-engineering/stock-brokerage-engine';
@@ -103,17 +100,11 @@ export function createPrincipalAlpacaBrokerageSystem({
     return records;
   };
 
-  const paperExecutor = createPaperExecutionAndReconciliationProvider({
-    resolvePaperExecutionRecords: resolveFor("paper"),
-    adapter: adapterFor("paper"),
-    trustedPromotionActorKeys,
-    clock,
-  });
-  const liveExecutor = createLiveExecutionAndReconciliationProvider({
-    resolveLiveExecutionRecords: resolveFor("live"),
-    adapter: adapterFor("live"),
-    clock,
-  });
+  // One persistent provider per venue keeps concurrent requests under the
+  // same account lock. Only modeFor, using the current records, selects it.
+  const executors = new Map(["paper", "live"].map(mode => [mode, createAlpacaExecutionProvider({
+    mode, resolveExecutionRecords: resolveFor(mode), adapter: adapterFor(mode), trustedPromotionActorKeys, clock,
+  })]));
 
   const execute = async ({ contractReference, authorityGrantReference, intentReference } = {}) => {
     const references = Object.freeze({
@@ -126,7 +117,7 @@ export function createPrincipalAlpacaBrokerageSystem({
     const initial = await resolveExecutionRecords(references);
     const mode = modeFor(initial);
     return executionContext.run(references, async () => {
-      const outcome = await (mode === "paper" ? paperExecutor : liveExecutor)(references);
+      const outcome = await executors.get(mode)(references);
       const executionRecord = await recordExecution({
         type: "principal-alpaca-execution-reconciled",
         contract: references.contractReference,
@@ -217,7 +208,7 @@ export function createPrincipalAlpacaBrokerageSystem({
     preflight: async (references) => {
       const records = await resolveExecutionRecords(references);
       const mode = modeFor(records);
-      await (mode === "paper" ? paperExecutor : liveExecutor).preflight(references);
+      await executors.get(mode).preflight(references);
       return Object.freeze({ mode, contract: records.contract.id, authorityGrant: records.authorityGrant.id, intent: records.intent.id });
     },
   });

@@ -2,6 +2,7 @@
 // broker observation plus a principal contract; mode is recovered from the
 // contract, never from a paper-only process guard.
 import { formAggressivePortfolioIntent } from "@red-cup-engineering/alpha-portfolio-order-intent-service";
+import { requireAlpacaAccountObservation } from "./principal-account-read.mjs";
 import { evaluateAccountHalt, haltLimitsOf } from "./account-halt.mjs";
 import { addDecimalStrings, decimalUnits, expandDecimalNotation, formatUnits, multiplyDecimalStrings, rationalOfDecimal, truncateDecimalString } from "@red-cup-engineering/exact-number-codec/decimal-string";
 import { rationalParts } from "@red-cup-engineering/metrologic/number/exact-number";
@@ -151,9 +152,8 @@ export function planMandatedPortfolioRebalance({ contract, account, positions, t
  */
 export async function runMandatedPortfolioCycle({ contract, authorityGrant, observation, targetWeights, driftTolerance,
   turnoverCapFraction, evidencePackets, executeIntent, suspended = false, minimumOrderNotional = 1, priorHighWaterMark = null, clock = () => new Date().toISOString() } = {}) {
-  if (contract?.type !== "PrincipalBrokerageServiceContract" || authorityGrant?.type !== "RevocableBrokerageAuthorityGrant") throw new TypeError("contract-and-authority-grant-required");
+  requireAlpacaAccountObservation(observation, { contract, authorityGrant, now: clock() });
   const mode = venueMode(contract);
-  if (authorityGrant.principalContract !== contract.id || authorityGrant.venue !== contract.venue || authorityGrant.adapter !== contract.venue || authorityGrant.revoked !== false) throw new TypeError("current-contract-bound-authority-required");
   if (!contract.scopes?.includes("orders:intent") || !authorityGrant.scopes?.includes(`orders:${mode}`)) throw new TypeError("mandated-portfolio-order-scopes-required");
   positive(contract?.risk?.maximumLossAmount, "contract-maximum-loss-amount");
   if (!Array.isArray(evidencePackets) || evidencePackets.length === 0
@@ -161,13 +161,11 @@ export async function runMandatedPortfolioCycle({ contract, authorityGrant, obse
     throw new TypeError("issuer-evidence-packet-required");
   }
   if (typeof executeIntent !== "function") throw new TypeError("authorized-intent-executor-required");
-  if (observation?.venue !== contract.venue || observation?.authorityGrant !== authorityGrant.id) throw new TypeError("current-contract-bound-broker-observation-required");
-  const observedAt = text(observation?.observedAt ?? clock(), "observation-time");
-  if (!Number.isFinite(Date.parse(observedAt))) throw new TypeError("observation-time-invalid");
-  const plan = planMandatedPortfolioRebalance({ contract, account: observation.account, positions: observation.positions,
+  const { observedAt } = observation;
+  const account = observation.account.payload;
+  const plan = planMandatedPortfolioRebalance({ contract, account, positions: observation.positions.payload,
     targetWeights, driftTolerance, turnoverCapFraction, minimumOrderNotional });
-  // The account-level breaker (src/account-halt.mjs) is read from the same observation the plan is.
-  const accountHalt = evaluateAccountHalt({ account: observation.account, priorHighWaterMark, limits: haltLimitsOf(contract), mode });
+  const accountHalt = evaluateAccountHalt({ account, priorHighWaterMark, limits: haltLimitsOf(contract), mode });
   if (suspended) return Object.freeze({ type: "MandatedPortfolioCycle", version: 1, mode, observedAt, plan, accountHalt,
     disposition: "suspended-by-mandate", executions: Object.freeze([]), liveVenueEffect: false });
   if (accountHalt.halted) return Object.freeze({ type: "MandatedPortfolioCycle", version: 1, mode, observedAt, plan, accountHalt,
@@ -220,14 +218,7 @@ export function createMandatedPortfolioService({ resolveMandate, readPrincipalAc
       const mandate = await resolveMandate(references);
       const contract = mandate?.contract, authorityGrant = mandate?.authorityGrant;
       if (!contract || !authorityGrant || !mandate?.targetWeights) throw new TypeError("current-mandate-contract-grant-and-targets-required");
-      const rawObservation = await readPrincipalAccount({ authorityGrantReference: authorityGrant.id, at: clock() });
-      if (rawObservation?.type !== "PrincipalAlpacaAccountObservationReceipt" || !rawObservation.independentBooksReceipt) {
-        throw new TypeError("independently-recorded-principal-alpaca-observation-required");
-      }
-      const observation = Object.freeze({
-        venue: rawObservation.venue, authorityGrant: rawObservation.authorityGrant, observedAt: rawObservation.observedAt,
-        account: rawObservation.account?.payload, positions: rawObservation.positions?.payload,
-      });
+      const observation = await readPrincipalAccount({ authorityGrantReference: authorityGrant.id });
       const cycle = await runMandatedPortfolioCycle({
         contract, authorityGrant, observation, targetWeights: mandate.targetWeights,
         driftTolerance: mandate.driftTolerance, turnoverCapFraction: mandate.turnoverCapFraction,
@@ -236,18 +227,16 @@ export function createMandatedPortfolioService({ resolveMandate, readPrincipalAc
         suspended: mandate.suspended === true, clock,
         // The mark the last recorded cycle carried (cycle.accountHalt.highWaterMark); none reads this cycle's equity as the mark.
         priorHighWaterMark: await resolveHighWaterMark(mandate),
-        executeIntent: ({ contract: boundContract, authorityGrant: boundGrant, intent }) => executeAuthorizedIntent({
-          contract: boundContract, authorityGrant: boundGrant, intent,
-        }),
+        executeIntent: executeAuthorizedIntent,
       });
       const recordReceipt = await recordCycle({
         type: "mandated-portfolio-cycle-completed", mandate: mandate.id ?? null,
-        observation: rawObservation.id, cycle, recordedAt: clock(),
+        observation: observation.id, cycle, recordedAt: clock(),
       });
       if (!recordReceipt?.id && !recordReceipt?.graph && !recordReceipt?.recordReceipt) {
         throw new TypeError("mandated-portfolio-cycle-record-receipt-required");
       }
-      return Object.freeze({ ...cycle, observation: rawObservation.id, recordReceipt });
+      return Object.freeze({ ...cycle, observation: observation.id, recordReceipt });
     },
   });
 }

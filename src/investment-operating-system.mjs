@@ -8,6 +8,7 @@ import { createStrategyProgramSynthesisMarket } from "@red-cup-engineering/strat
 import { assayStrategyProgram } from "@red-cup-engineering/strategy-program-synthesis-work-lot-service/strategy-program-candidate-assay";
 import { createGeneratedStrategyFoldReplay } from "@red-cup-engineering/generated-strategy-fold-replay-service";
 import { createCausalPortfolioLearningCircuit } from "../scripts/circuit.mjs";
+import { requireAlpacaAccountObservation } from "@red-cup-engineering/alpaca-engine/principal-account-read";
 import { runMandatedPortfolioCycle } from "@red-cup-engineering/alpaca-engine/portfolio";
 import { allocateMandatePortfolio } from "@red-cup-engineering/mandate-portfolio-allocation-service";
 import { compareMarketResearchAcquisitions } from "@red-cup-engineering/mandate-portfolio-allocation-service/market-information-value";
@@ -32,7 +33,7 @@ const receipt = (value, label) => {
 };
 
 function accountValue(observation) {
-  const value = observation?.account?.equity ?? observation?.equity;
+  const value = observation?.account?.payload?.equity;
   if (value === undefined) throw new TypeError("broker-account-equity-required");
   return finite(value, "broker-account-equity");
 }
@@ -40,11 +41,11 @@ function accountValue(observation) {
 function accountWeights(observation) {
   const equity = accountValue(observation);
   if (equity <= 0) throw new RangeError("broker-account-equity-must-be-positive");
-  if (!Array.isArray(observation?.positions)) throw new TypeError("broker-position-observations-required");
+  if (!Array.isArray(observation?.positions?.payload)) throw new TypeError("broker-position-observations-required");
   const weights = Object.create(null);
-  for (const position of observation.positions) {
+  for (const position of observation.positions.payload) {
     const symbol = nonEmpty(position?.symbol, "broker-position-symbol").toUpperCase();
-    const value = finite(position?.market_value ?? position?.marketValue ?? 0, `broker-position-${symbol}-market-value`);
+    const value = finite(position?.market_value, `broker-position-${symbol}-market-value`);
     weights[symbol] = (weights[symbol] ?? 0) + value / equity;
   }
   return Object.freeze(weights);
@@ -202,10 +203,11 @@ export function createPrincipalAlpacaInvestmentExecutionBridge({
       const current = await resolveMandate();
       const contract = current?.contract;
       const authorityGrant = current?.authorityGrant;
-      if (contract?.type !== "PrincipalBrokerageServiceContract" || authorityGrant?.type !== "RevocableBrokerageAuthorityGrant"
-        || authorityGrant.revoked !== false || !current?.evidencePackets?.length || !beforeAccount) {
+      if (!current?.evidencePackets?.length) {
         return Object.freeze({ authorized: false, reason: "current-principal-mandate-or-broker-evidence-unavailable" });
       }
+      try { requireAlpacaAccountObservation(beforeAccount, { contract, authorityGrant, now: clock() }); }
+      catch { return Object.freeze({ authorized: false, reason: "current-contract-bound-broker-observation-required" }); }
       if (contract.risk?.maximumAggregateNotional === undefined || mandate?.type !== "PortfolioAllocationMandate") {
         return Object.freeze({ authorized: false, reason: "portfolio-or-principal-risk-boundary-incomplete" });
       }
@@ -427,7 +429,20 @@ export function createInstitutionalInvestmentOperatingSystem({
           mandate,
           beforeAccount,
         });
-        afterAccount = await readBrokerAccount({ observedAt: clock() });
+        // An execution may already have happened. Preserve its outcome if
+        // the follow-up observation is unavailable or belongs to a new mandate.
+        try {
+          const observed = await readBrokerAccount({ observedAt: clock() });
+          if (observed?.accountReference !== beforeAccount.accountReference
+              || observed.principal !== beforeAccount.principal || observed.venue !== beforeAccount.venue
+              || observed.authorityGrant !== beforeAccount.authorityGrant) {
+            reconciliation = { disposition: "pending", reason: "investment-observation-account-changed" };
+          } else {
+            afterAccount = observed;
+          }
+        } catch {
+          reconciliation = { disposition: "pending", reason: "investment-observation-unavailable" };
+        }
         if (executionOutcome?.expectedAccountSnapshot && afterAccount?.normalizedSnapshot) {
           reconciliation = reconcileAccountEvidence({
             expected: executionOutcome.expectedAccountSnapshot,

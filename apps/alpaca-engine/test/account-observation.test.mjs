@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { alpacaAssistAccount, alpacaAssistBindingReference } from '../src/assist-account.mjs';
-import { createAlpacaPrincipalAccountReadService } from '../src/principal-account-read.mjs';
+import { createAlpacaPrincipalAccountReadService, requireAlpacaAccountObservation } from '../src/principal-account-read.mjs';
 
 const subject = 'verified-user';
 const principal = { id: 1, subject, verifiedIdentity: { subject, emailVerified: true, issuer: 'https://accounts.google.com' } };
@@ -65,4 +65,19 @@ test('wrong venue account stops before any positions request', async () => {
   await assert.rejects(account.observe(), /account-mismatch/);
   assert.deepEqual(calls, ['/v2/account']);
   assert.deepEqual(books, []);
+});
+
+test('portfolio planning needs the original receipt and the same current mandate', async () => {
+  const { account, contract, grant } = fixture('paper');
+  const result = await account.observe();
+  const mandate = { contract, authorityGrant: grant, now: '2026-04-01T00:01:00Z' };
+  assert.equal(requireAlpacaAccountObservation(result, mandate), result);
+  for (const change of [
+    { principal: 'another' }, { accountReference: 'another' }, { authorityGrant: 'another' },
+    { independentBooksReceipt: null }, { positions: { ...result.positions, payload: [{ symbol: 'EXAMPLE' }] } },
+  ]) {
+    assert.throws(() => requireAlpacaAccountObservation({ ...result, ...change }, mandate));
+  }
+  grant.revoked = true;
+  assert.throws(() => requireAlpacaAccountObservation(result, mandate));
 });
