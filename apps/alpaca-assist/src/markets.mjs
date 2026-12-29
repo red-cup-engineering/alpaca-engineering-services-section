@@ -1,6 +1,7 @@
 import { fit, unit, digest } from '@red-cup-engineering/financial-brokerage-engine/experiment';
 import { observe, portfolioReport } from '@red-cup-engineering/financial-brokerage-engine/portfolio';
 
+import { issuerReturns } from './issuer-returns.mjs';
 import { advanceMargins, marginReport } from './margin-search.mjs';
 
 const sec = 'https://data.sec.gov', feed = 'https://data.alpaca.markets';
@@ -204,13 +205,15 @@ async function sample({ read, state, catalog, feeds, research, at }) {
     const hour = Number(parts.format(now));
     result.equityFeed = 'IEX deployment feed';
     return observe(state?.stocks, rows, now, hour >= 10 && hour < 14 && now - catalog.at < 36 * 3600000,
-      research && { ...research, stream:'stocks' });
+      { ...research, stream:'stocks' });
   });
+  if (feeds.equities && catalog && Number.isSafeInteger(at) && research?.version >= 4)
+    result.issuers = await issuerReturns(state?.issuers,catalog,at,read);
   await collect('crypto',async () => {
     const crypto = new Map(Object.entries(lots).map(([symbol,lot]) => [symbol + '/USD',{symbol, lot}]));
     const response = await packet(feed + '/v1beta3/crypto/us/latest/quotes?symbols=' + [...crypto.keys()].join(','));
     return observe(state?.crypto, quotes(response.data,crypto,true), response.at,true,
-      research && { ...research,stream:'crypto' });
+      { ...research,stream:'crypto' });
   });
   if (result.gaps.some(g => g.stream === 'stocks' && !g.symbol)) result.equityFeed = 'Deployment stock feed unavailable';
   return result;
@@ -221,6 +224,8 @@ function report({ catalog, state }) {
     selection: catalog?.rows.filter(r => r.forecast > 0 && /^[A-Z]{1,5}$/u.test(r.symbol))
       .sort((a,b) => b.sales - a.sales || a.cik - b.cik).slice(0,32)
       .map(({ symbol, cik, forecast, filing, identity, observedAt }) => ({ symbol, cik, forecast, filing, identity, observedAt })),
+    returns:state?.issuers && { start:state.issuers.cohort?.at, count:state.issuers.cohort?.names.length,
+      last:state.issuers.last,retryAt:state.issuers.retryAt },
     marginResearch:marginReport(catalog?.margins), model: catalog?.model, periods: catalog?.periods, leaders: catalog?.rows.slice(0,12),
     laggards: catalog?.rows.slice(-12).reverse(), equityFeed: state?.equityFeed,
     portfolios: { crypto: portfolioReport(state?.crypto), stocks: portfolioReport(state?.stocks) } };

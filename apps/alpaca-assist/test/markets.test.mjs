@@ -67,3 +67,25 @@ test('prospective issuer predictions stay frozen across revisions, score once an
   const skipped = advanceMargins({ ...data,prior,period:'CY2026Q2',at:50 });
   assert.equal(skipped.history[0].outcome,'inconclusive');
 });
+
+import { freezeIssuers,scoreIssuers,issuerReturns } from '../src/issuer-returns.mjs';
+test('post-publication returns use adjusted sessions and retain missing or delisted names', async () => {
+  const at = Date.parse('2026-06-01T20:00Z');
+  const catalog = { rows:['A','B','C'].map((symbol,i) => ({ symbol,identity:'s'+i,observedAt:at,
+    cik:i+1,filing:'filing',forecast:i === 2 ? -1 : 1 })) };
+  const cohort = freezeIssuers(catalog,at);
+  const rows = close => [{ t:'2026-06-02T04:00Z',o:50,c:50 },{ t:'2026-06-03T04:00Z',o:50,c:close }];
+  const bars = { SPY:rows(50), A:rows(51), B:rows(100) };
+  const later = at + 10*86400000;
+  catalog.rows[1].identity = 'new';
+  const report = await issuerReturns({ cohort },catalog,later,async url => {
+    assert.equal(new URL(url).searchParams.get('adjustment'),'all');
+    return { at:later,data:{ bars } };
+  });
+  assert.equal(report.last.status,'Incomplete');
+  assert.equal(report.last.missing,2);
+  assert.ok(Math.abs(report.last.excess-0.02)<1e-9);
+  assert.throws(() => scoreIssuers(cohort,catalog,bars,at),/incomplete/);
+  bars.A[0].t = '2026-05-01T00:00Z';
+  assert.throws(() => scoreIssuers(cohort,catalog,bars,later),/invalid/);
+});

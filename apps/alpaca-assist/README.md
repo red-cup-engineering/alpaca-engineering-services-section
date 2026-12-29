@@ -17,7 +17,8 @@ cash, positions and orders. It never sends a broker key to a chat model.
 
 Live accounts have read access only. On paper accounts, enable autonomous
 test orders in Account to let the worker trade eligible new forecasts.
-It uses one-share fill-or-kill limits, checks the broker by client ID and
+Set a time-limited mandate with allocation, loss and whole-unit limits. The
+worker uses fill-or-kill limits, checks the broker by client ID and
 attempts to exit at the horizon. A halt or a missed fill can leave the share
 open. Paper results exclude fees absent from the order response. Review
 open positions at the broker before pausing, disabling or disconnecting.
@@ -32,7 +33,7 @@ include later revisions, so historical forecast errors are descriptive.
 The upper and lower forecast groups form a deployment-level IEX test panel
 if a market-data subscription is configured. Public USD crypto pairs provide
 an independent continuous simulation with a 25 basis point cost assumption
-per side. Neither test portfolio can send orders.
+per side. Crypto never informs an equity order.
 
 The customer paper experiment selects up to 32 issuers by quarterly sales
 among positive margin forecasts. It records the exact panel, measures the
@@ -40,8 +41,21 @@ largest opening lag versus SPY in the 10 AM New York hour and verifies the
 selected asset. It checks recent news, issuer 8-K and amendment metadata,
 and item 2.02 at the decision cutoff. The experiment scores a 30-minute
 forecast against later IEX quotes for the stock and SPY. One basis point
-on each side is a simulation assumption. Changing the experiment invalidates
-old test-order approval.
+on each side is a simulation assumption. Account and shared trials must pass forward evaluation,
+replication and shadow trading before the portfolio worker may use them.
+
+## Issuer return observations
+
+With a dedicated data subscription, the worker freezes up to 32 names at
+each end of the issuer screen before the next session. It later requests
+[Alpaca daily bars](https://docs.alpaca.markets/us/reference/stockbars)
+using IEX, all adjustments and symbol remapping disabled. The diagnostic
+uses the first following SPY session's open through the second session's
+close and deducts two basis points from each strategy and benchmark.
+The worker keeps missing names, absent bars and changed listings in the
+report. Provider adjustments can change over time. Interpret this as a
+comparison using the exact vintage received, with a simplified cost
+assumption. These observations do not grant order authority.
 
 ## Historical equity marks
 
