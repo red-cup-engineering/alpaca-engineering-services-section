@@ -1,6 +1,7 @@
 import { fit, unit, digest } from '@red-cup-engineering/financial-brokerage-engine/experiment';
 import { observe, portfolioReport } from '@red-cup-engineering/financial-brokerage-engine/portfolio';
 
+import { dailyStocks,stockReport,fundOrigin } from './daily-stocks.mjs';
 import { insiderFilings,filingReport } from './insider-filings.mjs';
 import { settlementPrices } from './settlement-prices.mjs';
 import { issuerReturns } from './issuer-returns.mjs';
@@ -227,6 +228,13 @@ async function sample({ read, state, catalog, feeds, research, at }) {
     if (result.filings.status === 'Daily index unavailable')
       result.gaps.push({ stream:'Form 4',reason:result.filings.status,retryAfter:result.filings.next });
   }
+  if (research?.version>=7) {
+    result.daily=await dailyStocks(state?.daily,at,read);
+    if (result.daily.status!=='Awaiting next trading date')
+      result.gaps.push({ stream:'Daily US stocks',reason:result.daily.status,retryAfter:result.daily.next });
+    if (!feeds.equities) result.equityFeed=result.daily.count ?
+      'Daily US fund valuations through '+result.daily.date : 'Daily US stock data unavailable';
+  }
   if (result.gaps.some(g => g.stream === 'stocks' && !g.symbol)) result.equityFeed = 'Deployment stock feed unavailable';
   return result;
 }
@@ -239,6 +247,7 @@ function report({ catalog, state }) {
     selection: catalog?.rows.filter(r => r.forecast > 0 && /^[A-Z]{1,5}$/u.test(r.symbol))
       .sort((a,b) => b.sales - a.sales || a.cik - b.cik).slice(0,32)
       .map(({ symbol, cik, forecast, filing, identity, observedAt }) => ({ symbol, cik, forecast, filing, identity, observedAt })),
+    stockStudy:stockReport(state?.daily),
     settlements:state?.settlements,filings:filingReport(state?.filings),
     returns:state?.issuers && { start:state.issuers.cohort?.at, count:state.issuers.cohort?.names.length,
       last:state.issuers.last,retryAt:state.issuers.retryAt },
@@ -246,5 +255,5 @@ function report({ catalog, state }) {
     laggards: catalog?.rows.slice(-12).reverse(), equityFeed: state?.equityFeed,
     portfolios: { crypto: portfolioReport(state?.crypto), stocks: portfolioReport(state?.stocks) } };
 }
-export const alpacaMarkets = { id: 'alpaca', origins: [sec,'https://www.sec.gov',feed],
+export const alpacaMarkets = { id: 'alpaca', origins: [sec,'https://www.sec.gov',feed,fundOrigin],
   refresh: 86400000, needsDiscovery:catalog => !catalog.margins, discover, sample, report };
