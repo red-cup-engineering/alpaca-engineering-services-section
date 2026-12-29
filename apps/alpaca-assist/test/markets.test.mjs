@@ -89,3 +89,24 @@ test('post-publication returns use adjusted sessions and retain missing or delis
   bars.A[0].t = '2026-05-01T00:00Z';
   assert.throws(() => scoreIssuers(cohort,catalog,bars,later),/invalid/);
 });
+
+import { compare, marks, settlementPrices } from '../src/settlement-prices.mjs';
+test('delayed prices match by CUSIP and symbol, preserving missing results in both bounds', async () => {
+  const file = rows => ['SETTLEMENT DATE|CUSIP|SYMBOL|QUANTITY (FAILS)|DESCRIPTION|PRICE',
+    ...rows,'Trailer record count '+rows.length,'Trailer total quantity of shares '+rows.length].join('\n');
+  const a = '123456789|A', b = '987654321|B';
+  const record = (date,key,price) => date+'|'+key+'|1|test|'+price+'.00';
+  const signal = marks('202610b',file([15,16,19,20,21].map(d=>record('202610'+d,a,10))
+    .concat(record('20261015',b,10))));
+  const result = marks('202611b',file([16,30].flatMap(d => [record('202611'+d,a,d),
+    record('202611'+d,'222222222|B',d)])));
+  const score = compare(signal,result);
+  assert.equal(score.persistent.matched,1);
+  assert.equal(score.intermittent.missing,1);
+  assert.deepEqual([score.low,score.high],[0,1]);
+  assert.throws(()=>compare(result,signal));
+  assert.throws(()=>marks('202610a',file([record('20261015',b,10)])));
+  const outage = await settlementPrices({ history:[score] },100,async()=>{ throw Error('unavailable'); });
+  assert.equal(outage.status,'Unavailable at index');
+  assert.deepEqual(outage.history,[score]);
+});

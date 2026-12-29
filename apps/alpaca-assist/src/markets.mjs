@@ -1,6 +1,7 @@
 import { fit, unit, digest } from '@red-cup-engineering/financial-brokerage-engine/experiment';
 import { observe, portfolioReport } from '@red-cup-engineering/financial-brokerage-engine/portfolio';
 
+import { settlementPrices } from './settlement-prices.mjs';
 import { issuerReturns } from './issuer-returns.mjs';
 import { advanceMargins, marginReport } from './margin-search.mjs';
 
@@ -215,6 +216,11 @@ async function sample({ read, state, catalog, feeds, research, at }) {
     return observe(state?.crypto, quotes(response.data,crypto,true), response.at,true,
       { ...research,stream:'crypto' });
   });
+  if (research?.version >= 5) {
+    result.settlements = await settlementPrices(state?.settlements,at,read);
+    if (result.settlements.status !== 'Current release')
+      result.gaps.push({ stream:'SEC settlement prices',reason:result.settlements.status,retryAfter:result.settlements.retryAt });
+  }
   if (result.gaps.some(g => g.stream === 'stocks' && !g.symbol)) result.equityFeed = 'Deployment stock feed unavailable';
   return result;
 }
@@ -224,6 +230,7 @@ function report({ catalog, state }) {
     selection: catalog?.rows.filter(r => r.forecast > 0 && /^[A-Z]{1,5}$/u.test(r.symbol))
       .sort((a,b) => b.sales - a.sales || a.cik - b.cik).slice(0,32)
       .map(({ symbol, cik, forecast, filing, identity, observedAt }) => ({ symbol, cik, forecast, filing, identity, observedAt })),
+    settlements:state?.settlements,
     returns:state?.issuers && { start:state.issuers.cohort?.at, count:state.issuers.cohort?.names.length,
       last:state.issuers.last,retryAt:state.issuers.retryAt },
     marginResearch:marginReport(catalog?.margins), model: catalog?.model, periods: catalog?.periods, leaders: catalog?.rows.slice(0,12),
