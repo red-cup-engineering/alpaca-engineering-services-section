@@ -45,7 +45,7 @@ old test-order approval.
 
 ## Historical equity marks
 
-Run `python3 -B research/quarterly_marks.py /tmp/assist-holdings --download`
+Run `node research/quarterly-marks.mjs /tmp/assist-holdings --download`
 from this package. Repeat without `--download` for an offline check. Each
 accession, acceptance timestamp and XML digest is pinned in
 [the manifest](research/holdings-sources.json). For example, the
