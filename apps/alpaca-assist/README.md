@@ -40,3 +40,32 @@ and item 2.02 at the decision cutoff. The experiment scores a 30-minute
 forecast against later IEX quotes for the stock and SPY. One basis point
 on each side is a simulation assumption. Changing the experiment invalidates
 old test-order approval.
+
+## Historical equity marks
+
+Run `python3 -B research/quarterly_marks.py /tmp/assist-holdings --download`
+from this package. Repeat without `--download` for an offline check. Each
+accession, acceptance timestamp and XML digest is pinned in
+[the manifest](research/holdings-sources.json). For example, the
+[December 2025 filing](https://www.sec.gov/Archives/edgar/data/36405/000003640526000070/0000036405-26-000070-index.html)
+identifies the Vanguard Total Stock Market Index Fund series. Read the
+reporting periods and the dates the information actually became available
+separately. Rebuild the bundled report with `--write` only for an intentional
+experiment revision.
+
+One standalone benchmark ranks US long equity holdings by quarterly change
+in reported USD value per share. It uses positive, unrestricted level-one
+marks, excludes ambiguous security IDs and waits one reporting quarter.
+Selection sees only the first two of four consecutive disclosures. Both must
+be public before the third quarter ends. The third and fourth reports supply
+later marks. The test compares the top tenth with the entire eligible group
+on the fraction rising more than 0.5 percent. It includes the selected names
+in the benchmark and weights each quarter equally.
+
+Missing marks and ratios outside (0.5, 2) are unresolved. The uncertainty
+bounds assign opposite outcomes to uncertain selected and unselected names,
+preserving their shared benchmark membership. These bounds do not quantify
+sampling error. Smaller splits can still contaminate results. Fund holdings
+are a selected universe, prices lack dividend adjustments, and quarter-end
+marks cannot establish attainable fills. No investment decision follows
+from this test. It does not evaluate the operating margin model.

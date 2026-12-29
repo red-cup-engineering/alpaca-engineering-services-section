@@ -14,6 +14,7 @@
     ".": "./src/application.mjs"
   },
   "files": [
+    "research/quarterly-marks.json",
     "src",
     "scripts"
   ],
