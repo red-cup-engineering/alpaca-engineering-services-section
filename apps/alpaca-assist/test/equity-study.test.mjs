@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { equityStudy as adapter } from '../src/equity-study.mjs';
 import { researchTick, researchReport, verifyResearch } from '@red-cup-engineering/financial-brokerage-engine/research';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+import { readBlob } from '@red-cup-engineering/financial-brokerage-engine/journal';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -36,16 +36,14 @@ test('equity study collects point-in-time news, later quotes, SPY and a prospect
     const quote = bp => ({ t: stamp, bp, ap: bp + 0.01, as: 2, bs: 3 });
     return Response.json({ quotes: { SPY: quote(600), AMD: quote(now - start >= 1800000 ? 100 : 96) } });
   };
-  const options = { file: join(root, 'research.sqlite'), scope: 'customer', clock: () => now,
+  const options = { file: join(root, 'research.seavt'), scope: 'customer', clock: () => now,
     universe: { at: start, id: 'a'.repeat(64), selection: ['AMD','AAPL','MSFT'].map((symbol,i) =>
       ({ symbol, cik: 2488 + i, forecast: 0.05 })) },
     adapter, secret: { apiKeyId: 'fixture', apiSecret: 'fixture-secret', environment: 'paper' }, fetchImpl };
   const first = await researchTick(options);
   assert.equal(first.symbol, 'AMD');
   assert.equal(first.sources, 6);
-  const db = new DatabaseSync(options.file);
-  const frame = JSON.parse(db.prepare('SELECT record FROM events').get().record).frame;
-  db.close();
+  const { frame } = JSON.parse(readBlob(options.file,first.id));
   assert.equal(frame.issuer.latest.accession, '0000002488-26-000002');
   assert.equal(frame.issuer.window.length, 1);
   assert.deepEqual(frame.x.slice(-3), [1, 1, 0.05]);
