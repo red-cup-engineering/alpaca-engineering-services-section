@@ -157,3 +157,36 @@ test('private IEX panel collects while signed out, replays, isolates owners and 
   await assert.rejects(panel('a').run(args),/revoked/);
   assert.equal(panel('a').verify(),3);
 });
+
+import { transactions,filingQueue,scoreFilings,insiderFilings } from '../src/insider-filings.mjs';
+test('Form 4 captures one issuer once, checks the disclosed price and never joins a reassigned listing',async()=>{
+  const at = Date.parse('2026-12-29T15:00Z');
+  const row = { cik:1014739,symbol:'OPCH',tag:'Revenues',periodEnd:Date.UTC(2026,8,30),
+    exchange:'Nasdaq',forecast:0.01 };
+  const issuers = new Map([[row.cik,row]]);
+  const date='20261228', name='master.'+date+'.idx';
+  const line='1014739|Example|4|20261228|edgar/data/1014739/0001437749-26-040769.txt';
+  assert.equal(filingQueue([line,line,line.replace('4|','4/A|')].join('\n'),date,issuers).length,1);
+  const filing = '<ACCEPTANCE-DATETIME>20261228170821\n<ownershipDocument><documentType>4</documentType>'+
+    '<issuer><issuerCik>0001014739</issuerCik><issuerTradingSymbol>OPCH</issuerTradingSymbol></issuer>'+
+    '<nonDerivativeTransaction><securityTitle><value>Common Stock</value></securityTitle>'+
+    '<transactionDate><value>2026-12-24</value></transactionDate><transactionCode>P</transactionCode>'+
+    '<transactionShares><value>50</value></transactionShares><transactionPricePerShare><value>31.47</value></transactionPricePerShare>'+
+    '<transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode></nonDerivativeTransaction></ownershipDocument>';
+  assert.equal(transactions(filing,row,date)[0].price,'31.47');
+  assert.deepEqual(transactions(filing.replace('>P<','>F<'),row,date),[]);
+  assert.throws(()=>transactions(filing,{ ...row,cik:20 },date));
+  const read = async url=>({at,id:url,data:url.endsWith('index.json') ? {directory:{item:[{name}]}} :
+    Buffer.from(url.endsWith(name) ? line : filing)});
+  const catalog={rows:[row],periods:['CY2026Q3']};
+  const first=await insiderFilings(null,catalog,at,read);
+  assert.equal(first.frozen.length,1);
+  row.forecast=-0.1;
+  const later=await insiderFilings(first,catalog,at+86400000,read);
+  assert.equal(later.frozen[0].forecast,0.01);
+  row.periodEnd=Date.UTC(2026,11,31);
+  row.change=0.03;
+  assert.ok(Math.abs(scoreFilings(first.frozen,issuers).purchases.mean-0.02)<1e-8);
+  row.symbol='NEW';
+  assert.equal(scoreFilings(first.frozen,issuers).missing,1);
+});

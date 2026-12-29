@@ -105,3 +105,22 @@ prior-session reference marks, and bounds missing and extreme outcomes.
 These delayed, selected security marks include funds and exclude days
 without reported fails. They are unsuitable for order placement. Stored
 release bytes support replay and publication revisions remain distinct.
+
+## Reported stock purchases and sales
+
+The public worker samples the [latest daily EDGAR index](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data)
+and takes eight queued filings per cycle, retrying failures once. The queue
+is restricted to the issuer panel. The worker keeps the SEC acceptance
+stamp, observed time, security, transaction date, shares and price for
+[Form 4](https://www.sec.gov/files/form4.pdf) common stock purchases and
+sales. The daily sample can skip intervening releases after prolonged
+downtime. It excludes amendments, derivatives and transactions with
+unresolved security or price fields.
+
+The first observed single-direction qualifying filing per issuer freezes
+the current quarterly forecast. At the next panel change, compare realized
+year-over-year margin change less that forecast between buyers and sellers.
+Only periods ending after the freeze qualify. Track unmatched issuers.
+Require at least twenty issuers in each group and at least 70% coverage
+before interpreting the difference. Even a passing result is a candidate
+for replication. This accounting diagnostic cannot authorize a trade.

@@ -1,6 +1,7 @@
 import { fit, unit, digest } from '@red-cup-engineering/financial-brokerage-engine/experiment';
 import { observe, portfolioReport } from '@red-cup-engineering/financial-brokerage-engine/portfolio';
 
+import { insiderFilings,filingReport } from './insider-filings.mjs';
 import { settlementPrices } from './settlement-prices.mjs';
 import { issuerReturns } from './issuer-returns.mjs';
 import { advanceMargins, marginReport } from './margin-search.mjs';
@@ -221,6 +222,11 @@ async function sample({ read, state, catalog, feeds, research, at }) {
     if (result.settlements.status !== 'Current release')
       result.gaps.push({ stream:'SEC settlement prices',reason:result.settlements.status,retryAfter:result.settlements.retryAt });
   }
+  if (catalog && research?.version >= 6) {
+    result.filings = await insiderFilings(state?.filings,catalog,at,read);
+    if (result.filings.status === 'Daily index unavailable')
+      result.gaps.push({ stream:'Form 4',reason:result.filings.status,retryAfter:result.filings.next });
+  }
   if (result.gaps.some(g => g.stream === 'stocks' && !g.symbol)) result.equityFeed = 'Deployment stock feed unavailable';
   return result;
 }
@@ -233,7 +239,7 @@ function report({ catalog, state }) {
     selection: catalog?.rows.filter(r => r.forecast > 0 && /^[A-Z]{1,5}$/u.test(r.symbol))
       .sort((a,b) => b.sales - a.sales || a.cik - b.cik).slice(0,32)
       .map(({ symbol, cik, forecast, filing, identity, observedAt }) => ({ symbol, cik, forecast, filing, identity, observedAt })),
-    settlements:state?.settlements,
+    settlements:state?.settlements,filings:filingReport(state?.filings),
     returns:state?.issuers && { start:state.issuers.cohort?.at, count:state.issuers.cohort?.names.length,
       last:state.issuers.last,retryAt:state.issuers.retryAt },
     marginResearch:marginReport(catalog?.margins), model: catalog?.model, periods: catalog?.periods, leaders: catalog?.rows.slice(0,12),
