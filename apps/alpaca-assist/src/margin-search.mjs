@@ -15,7 +15,7 @@ function score(trial,period,pairs,frame,at) {
   }
   const missing = trial.predictions.length-count;
   const outcome = count < 100 || count < 0.7*trial.predictions.length ? 'inconclusive' :
-    error < Math.min(flat,persistence) ? 'replication required' : 'rejected';
+    error < Math.min(flat,persistence) ? (trial.replication ? 'replicated' : 'replication required') : 'rejected';
   return { id:trial.id, number:trial.number, name:trial.model.rule.name, at, target:trial.target, count, missing,
     mse:count ? error/count : null, flat:count ? flat/count : null,
     persistence:count ? persistence/count : null, outcome };
@@ -32,7 +32,10 @@ export function advanceMargins({ prior,period,at,source,groups,pairs,frame,rows 
   const registry = { period, history:history.slice(-8), screened:prior?.screened ?? 0,
     active:null, action:'Wait for a comparable quarterly panel' };
   if (groups.length < 6 || groups.some(g => g.rows.length < 100) || rows.length < 100) return registry;
-  const proposal = propose('margins',groups,history.slice(-3).map(r => r.name),
+  const replication = ['replication required','replicated'].includes(last?.outcome);
+  // Keep the exact estimator while evaluating another unseen vintage.
+  const proposal = replication ? { model:prior.active.model,board:prior.active.board,
+    evidence:prior.active.evidence,split:prior.active.split,screen:prior.active.screen } : propose('margins',groups,history.slice(-3).map(r => r.name),
     last?.outcome === 'rejected' ? 'unstable' : 'initial');
   if (!proposal) return registry;
   const predictions = rows.map(({ cik,periodEnd,tag }) => {
@@ -41,12 +44,12 @@ export function advanceMargins({ prior,period,at,source,groups,pairs,frame,rows 
   });
   const quarter = Number(period.at(-1)), year = Number(period.slice(2,6));
   const target = 'CY' + (year + Number(quarter === 4)) + 'Q' + (quarter%4+1);
-  const spec = { ...proposal, at, source, parent:last?.id ?? null, number:(last?.number ?? 0)+1,
+  const spec = { ...proposal, replication, eligible:last?.outcome === 'replicated', at, source, parent:last?.id ?? null, number:(last?.number ?? 0)+1,
     target, predictions, objective:'Lower margin-change MSE than zero change and persistence',
-    rationale:last?.outcome === 'rejected' ? 'Prefer simpler alternatives by worst-quarter performance' :
+    rationale:replication ? 'Forward replication of unchanged model' : last?.outcome === 'rejected' ? 'Prefer simpler alternatives by worst-quarter performance' :
       'Compare alternative models on later historical quarters' };
   registry.active = { ...spec, id:digest(spec) };
-  registry.screened += proposal.board.length;
+  if (!replication) registry.screened += proposal.board.length;
   registry.action = 'Score the first available ' + target + ' panel against both benchmarks';
   return registry;
 }

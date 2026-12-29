@@ -136,6 +136,17 @@ async function discover({ at, read, catalog, research }) {
   const result = { at, periods, listed: listed.size, comparable, rows, model };
   if (research) result.margins = advanceMargins({ prior:catalog?.margins, period:periods.at(-1),
     at:received, source:research, groups, pairs, frame:frames.at(-1), rows });
+  if (result.margins?.active?.eligible) {
+    const predictions = new Map(result.margins.active.predictions.map(([cik,end,tag,,value]) => [cik,{ end,tag,value }]));
+    for (const row of rows) {
+      const frozen = predictions.get(row.cik);
+      if (frozen?.end === row.periodEnd && frozen.tag === row.tag) {
+        row.forecast = frozen.value;
+        row.trial = result.margins.active.id;
+      }
+    }
+    rows.sort((a,b) => b.forecast-a.forecast || a.cik-b.cik);
+  }
   return result;
 }
 function quotes(packet, selected, crypto) {
