@@ -85,3 +85,23 @@ sampling error. Smaller splits can still contaminate results. Fund holdings
 are a selected universe, prices lack dividend adjustments, and quarter-end
 marks cannot establish attainable fills. No investment decision follows
 from this test. It does not evaluate the operating margin model.
+
+## Private IEX and delayed reference prices
+
+Each connected account runs an independent one-hour study in addition
+to the reversal study. At each scheduled tick it checks the broker clock
+and reads IEX quotes for up to 100 names from both ends of the current
+issuer screen. New groups require at least 75 minutes before the close.
+Quotes, model state and forecasts are sealed under the account scope.
+Only a paper mandate including one-hour equities can use these forecasts.
+The deployment data key is independent of customer keys. A private
+subscription never supplies shared reports or another account.
+
+The public worker also checks the [SEC fails-to-deliver files](https://www.sec.gov/data-research/sec-markets-data/fails-deliver-data)
+every twelve hours. It tests whether repeated inclusion in a file predicts
+a higher probability of a positive later price change after 20 basis points.
+It matches CUSIP and ticker, skips two releases, compares first and last
+prior-session reference marks, and bounds missing and extreme outcomes.
+These delayed, selected security marks include funds and exclude days
+without reported fails. They are unsuitable for order placement. Stored
+release bytes support replay and publication revisions remain distinct.

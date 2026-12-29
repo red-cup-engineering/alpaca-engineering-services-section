@@ -9,7 +9,7 @@ const spec = {
 };
 const data = 'https://data.alpaca.markets';
 const live = 'https://api.alpaca.markets', paper = 'https://paper-api.alpaca.markets';
-const auth = ({ apiKeyId, apiSecret }) => ({ 'APCA-API-KEY-ID': apiKeyId, 'APCA-API-SECRET-KEY': apiSecret });
+export const auth = ({ apiKeyId, apiSecret }) => ({ 'APCA-API-KEY-ID': apiKeyId, 'APCA-API-SECRET-KEY': apiSecret });
 const requireData = ok => { if (!ok) throw new Error('invalid-equity-observation'); };
 const positive = n => Number.isFinite(n) && n > 0;
 const iso = ms => new Date(ms).toISOString();

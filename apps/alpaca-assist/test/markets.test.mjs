@@ -110,3 +110,50 @@ test('delayed prices match by CUSIP and symbol, preserving missing results in bo
   assert.equal(outage.status,'Unavailable at index');
   assert.deepEqual(outage.history,[score]);
 });
+
+import { accountFeed } from '../src/account-feed.mjs';
+import { accountPanel } from '@red-cup-engineering/financial-brokerage-engine/account-panel';
+import { openSecret,sealSecret } from '@red-cup-engineering/cryptographic-computer-data-engineering-services-section/seal';
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync,rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+
+test('private IEX panel collects while signed out, replays, isolates owners and refuses late publication',async t=>{
+  const file = mkdtempSync(join(tmpdir(),'iex-'));
+  t.after(()=>rmSync(file,{recursive:true,force:true}));
+  const key = randomBytes(32).toString('base64');
+  const codec = { seal:(txt,aad)=>sealSecret(txt,key,{aad}),open:(body,aad)=>openSecret(body,key,{aad}) };
+  const panel = scope=>accountPanel({ file,scope,codec,adapter:accountFeed });
+  let now=Date.parse('2026-06-01T15:00Z'),revoked=false,expire=false;
+  const names = ['AMD','MSFT','AAPL','JPM'];
+  const universe = { at:now,id:'issuer-file',panel:names.map((symbol,i)=>({symbol,cik:i+1,exchange:'Nasdaq',forecast:0.01})) };
+  const iso = ms=>new Date(ms).toISOString();
+  const args = { universe,clock:()=>now,current:async()=>{ if(revoked) throw Error('revoked'); },
+    secret:{environment:'paper',apiKeyId:'paper-id',apiSecret:'paper-secret'},
+    fetchImpl:async (url,options)=>{
+      assert.equal(options.redirect,'error');
+      assert.equal(options.headers['APCA-API-KEY-ID'],'paper-id');
+      if (url.pathname==='/v2/clock') {
+        assert.equal(url.hostname,'paper-api.alpaca.markets');
+        return Response.json({is_open:true,timestamp:iso(now),next_close:iso(now+7200000)});
+      }
+      assert.equal(url.hostname,'data.alpaca.markets');
+      assert.equal(url.searchParams.get('feed'),'iex');
+      assert.equal(url.searchParams.get('symbols'),names.join(','));
+      if (expire) revoked=true;
+      return Response.json({quotes:Object.fromEntries(names.map(symbol=>[symbol,{t:iso(now),ap:32,bp:31,bs:10,as:20}]))});
+    }};
+  for (const offset of [0,300000,3900000]) {
+    now=universe.at+offset;
+    assert.deepEqual(await panel('a').run(args),[]);
+  }
+  assert.equal(panel('a').report().groups,1);
+  assert.equal(panel('a').report().available,4);
+  assert.equal(panel('a').verify(),3);
+  assert.equal(panel('b').verify(),0);
+  now+=300000;
+  expire=true;
+  await assert.rejects(panel('a').run(args),/revoked/);
+  assert.equal(panel('a').verify(),3);
+});

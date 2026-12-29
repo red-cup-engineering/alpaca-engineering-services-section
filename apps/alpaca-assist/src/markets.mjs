@@ -151,7 +151,7 @@ async function discover({ at, read, catalog, research }) {
   }
   return result;
 }
-function quotes(packet, selected, crypto) {
+export function quotes(packet, selected, crypto) {
   if (!packet.quotes) throw Error('missing-quote-panel');
   const out = [];
   for (const [key,q] of Object.entries(packet.quotes)) {
@@ -227,6 +227,9 @@ async function sample({ read, state, catalog, feeds, research, at }) {
 function report({ catalog, state }) {
   return { title: 'Operating margin research', coverage: { listed: catalog?.listed ?? 0, comparable: catalog?.comparable ?? 0, eligible: catalog?.rows.length ?? 0,
     quarters: catalog?.periods.length ?? 0, feedGaps:state?.gaps ?? [], crypto: state?.crypto?.available ?? 0 },
+    panel: catalog && [...new Map([...catalog.rows.slice(0,50), ...catalog.rows.slice(-50)]
+      .filter(r=>/^[A-Z]{1,5}$/u.test(r.symbol) && r.symbol!=='SPY')
+      .map(({symbol,cik,exchange,forecast})=>[symbol,{symbol,cik,exchange,forecast}])).values()],
     selection: catalog?.rows.filter(r => r.forecast > 0 && /^[A-Z]{1,5}$/u.test(r.symbol))
       .sort((a,b) => b.sales - a.sales || a.cik - b.cik).slice(0,32)
       .map(({ symbol, cik, forecast, filing, identity, observedAt }) => ({ symbol, cik, forecast, filing, identity, observedAt })),
