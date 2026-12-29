@@ -1,6 +1,8 @@
 import { fit, unit } from '@red-cup-engineering/financial-brokerage-engine/experiment';
 import { observe, portfolioReport } from '@red-cup-engineering/financial-brokerage-engine/portfolio';
 
+import { advanceMargins, marginReport } from './margin-search.mjs';
+
 const sec = 'https://data.sec.gov', feed = 'https://data.alpaca.markets';
 const revenue = ['RevenueFromContractWithCustomerExcludingAssessedTax','Revenues'];
 const income = 'OperatingIncomeLoss';
@@ -55,7 +57,7 @@ async function frame(read, q) {
   return facts;
 }
 const predict = (beta,x) => beta.reduce((s,b,i) => s + b * x[i], 0);
-export function panelModel(frames, periods) {
+export function panelModel(frames, periods, groups) {
   // Train on all comparable CIKs, including names no longer in the listing
   // directory. The current directory is used only for the forward watchlist.
   const pairs = frames.map((m,i) => {
@@ -74,11 +76,13 @@ export function panelModel(frames, periods) {
       if (train.length < 100) throw Error('short-training-panel');
       beta = fit(train,5);
     }
+    const labels = [];
     let count = 0, squared = 0, prior = 0, persistence = 0;
     for (const [cik,r] of pairs[i]) {
       const next = pairs[i+1].get(cik);
       if (!r.eligible || !next || Math.abs((frames[i+1].get(cik).end - frames[i].get(cik).end) / day - 91) > 15) continue;
       const target = clamp(next.delta);
+      if (groups) labels.push([r.x,target]);
       if (!test) train.push({ x: r.x, target, prior: 0 });
       else {
         squared += (target - predict(beta,r.x)) ** 2;
@@ -87,6 +91,7 @@ export function panelModel(frames, periods) {
         count++;
       }
     }
+    if (groups) groups.push({ at:periods[i+1],rows:labels });
     if (test) {
       if (!count) throw Error('empty-evaluation-panel');
       evaluation.push({ target: periods[i+1], count, mse: squared / count, flat: prior / count, persistence: persistence / count });
@@ -95,7 +100,7 @@ export function panelModel(frames, periods) {
   return { beta, training: train.length, evaluation, pairs: pairs.at(-1) };
 }
 
-async function discover({ at, read }) {
+async function discover({ at, read, catalog, research }) {
   const { data: listing } = await read('https://www.sec.gov/files/company_tickers_exchange.json');
   valid(listing.fields.join(',') === 'cik,name,ticker,exchange');
   const listed = new Map();
@@ -104,8 +109,15 @@ async function discover({ at, read }) {
       listed.set(cik,{ name, symbol: ticker, exchange });
   }
   const periods = quarters(at), frames = [];
-  for (const q of periods) frames.push(await frame(read,q));
-  const { pairs, ...model } = panelModel(frames,periods);
+  let received = at;
+  const capture = async url => {
+    const page = await read(url);
+    received = page.at ?? received;
+    return page;
+  };
+  for (const q of periods) frames.push(await frame(capture,q));
+  const groups = research ? [] : undefined;
+  const { pairs, ...model } = panelModel(frames,periods,groups);
   const rows = [];
   let comparable = 0;
   for (const [cik,r] of pairs) {
@@ -119,7 +131,10 @@ async function discover({ at, read }) {
   }
   rows.sort((a,b) => b.forecast - a.forecast || a.cik - b.cik);
   valid(rows.length > 0);
-  return { at, periods, listed: listed.size, comparable, rows, model };
+  const result = { at, periods, listed: listed.size, comparable, rows, model };
+  if (research) result.margins = advanceMargins({ prior:catalog?.margins, period:periods.at(-1),
+    at:received, source:research, groups, pairs, frame:frames.at(-1), rows });
+  return result;
 }
 function quotes(packet, selected, crypto) {
   if (!packet.quotes) throw Error('missing-quote-panel');
@@ -136,10 +151,11 @@ function quotes(packet, selected, crypto) {
   }
   return out;
 }
-async function sample({ read, state, catalog, feeds }) {
+async function sample({ read, state, catalog, feeds, research }) {
   const crypto = new Map(Object.entries(lots).map(([symbol,lot]) => [symbol + '/USD',{symbol, lot}]));
   const response = await read(feed + '/v1beta3/crypto/us/latest/quotes?symbols=' + [...crypto.keys()].join(','));
-  const result = { crypto: observe(state?.crypto, quotes(response.data, crypto, true), response.at),
+  const result = { crypto: observe(state?.crypto, quotes(response.data, crypto, true), response.at, true,
+      research && { ...research, stream:"crypto" }),
     stocks: state?.stocks ?? null, equityFeed: 'No deployment stock feed' };
   if (feeds.equities && catalog) {
     const wanted = new Map();
@@ -156,7 +172,8 @@ async function sample({ read, state, catalog, feeds }) {
     }
     const parts = new Intl.DateTimeFormat('en-US',{ timeZone:'America/New_York',hourCycle:'h23',hour:'2-digit' });
     const hour = Number(parts.format(now));
-    result.stocks = observe(state?.stocks, rows, now, hour >= 10 && hour < 14 && now - catalog.at < 36 * 3600000);
+    result.stocks = observe(state?.stocks, rows, now, hour >= 10 && hour < 14 && now - catalog.at < 36 * 3600000,
+      research && { ...research, stream:"stocks" });
     result.equityFeed = 'IEX deployment feed';
   }
   return result;
@@ -167,9 +184,9 @@ function report({ catalog, state }) {
     selection: catalog?.rows.filter(r => r.forecast > 0 && /^[A-Z]{1,5}$/u.test(r.symbol))
       .sort((a,b) => b.sales - a.sales || a.cik - b.cik).slice(0,32)
       .map(({ symbol, cik, forecast, filing }) => ({ symbol, cik, forecast, filing })),
-    model: catalog?.model, periods: catalog?.periods, leaders: catalog?.rows.slice(0,12),
+    marginResearch:marginReport(catalog?.margins), model: catalog?.model, periods: catalog?.periods, leaders: catalog?.rows.slice(0,12),
     laggards: catalog?.rows.slice(-12).reverse(), equityFeed: state?.equityFeed,
     portfolios: { crypto: portfolioReport(state?.crypto), stocks: portfolioReport(state?.stocks) } };
 }
 export const alpacaMarkets = { id: 'alpaca', origins: [sec,'https://www.sec.gov',feed],
-  refresh: 86400000, discover, sample, report };
+  refresh: 86400000, needsDiscovery:catalog => !catalog.margins, discover, sample, report };

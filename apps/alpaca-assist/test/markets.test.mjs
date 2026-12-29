@@ -36,8 +36,34 @@ test('deployment feed is optional, stocks and public crypto never share portfoli
   const publicOnly = await alpacaMarkets.sample({...task,feeds:{}});
   assert.equal(publicOnly.stocks,null);
   assert.equal(stockReads,0);
-  const both = await alpacaMarkets.sample({...task,feeds:{ equities:true }});
+  const both = await alpacaMarkets.sample({...task,feeds:{ equities:true },research:{seq:3}});
+  assert.equal(both.stocks.search.stream,'stocks');
+  assert.equal(both.crypto.search.stream,'crypto');
   assert.equal(both.stocks.pending.rows.length,3);
   assert.ok(both.crypto.available > 3);
   assert.equal(stockReads,1);
+});
+
+import { advanceMargins, marginReport } from '../src/margin-search.mjs';
+test('prospective issuer predictions stay frozen across revisions, score once and spawn a successor', () => {
+  const rows = Array.from({ length:150 },(_,cik) => ({ cik,tag:'Revenues',periodEnd:10000 }));
+  const pairs = new Map(rows.map(({cik}) => [cik,{ x:[1,cik/200,(cik%11)/13,0.1],delta:0.1 }]));
+  const frame = new Map(rows.map(r => [r.cik,{tag:r.tag,end:r.periodEnd+91*86400000}]));
+  const groups = Array.from({length:7},(_,at) => ({ at,
+    rows:rows.map(({cik}) => [pairs.get(cik).x,cik/300]) }));
+  const data = { at:10,source:{seq:1},period:'CY2025Q4',pairs,frame,rows,groups };
+  const prior = advanceMargins(data);
+  assert.equal(prior.active.target,'CY2026Q1');
+  assert.equal(marginReport(prior).active.companies,150);
+  assert.equal(marginReport(prior).active.predictions,undefined);
+  pairs.get(2).delta = 1;
+  frame.get(3).tag = 'Changed';
+  assert.deepEqual(advanceMargins({ ...data,prior,at:20 }),prior);
+  const next = advanceMargins({ ...data,prior,period:'CY2026Q1',at:30 });
+  assert.equal(next.history[0].outcome,'rejected');
+  assert.equal(next.history[0].missing,1);
+  assert.equal(next.active.parent,prior.active.id);
+  assert.notEqual(next.active.model.rule.name,prior.active.model.rule.name);
+  const skipped = advanceMargins({ ...data,prior,period:'CY2026Q2',at:50 });
+  assert.equal(skipped.history[0].outcome,'inconclusive');
 });
