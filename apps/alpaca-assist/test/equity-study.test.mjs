@@ -28,7 +28,7 @@ test('equity study collects point-in-time news, later quotes, SPY and a prospect
     assert.ok(['paper-api.alpaca.markets','data.alpaca.markets'].includes(url.hostname));
     const stamp = new Date(now - 500).toISOString();
     if (url.pathname === '/v2/clock') return Response.json({ timestamp: stamp, is_open: true, next_close: '2026-12-28T21:00:00Z' });
-    if (url.pathname === '/v2/stocks/snapshots') return Response.json(Object.fromEntries(['SPY', ...adapter.spec.names].map(symbol =>
+    if (url.pathname === '/v2/stocks/snapshots') return Response.json(Object.fromEntries(['SPY', 'AMD', 'AAPL', 'MSFT'].map(symbol =>
       [symbol, { dailyBar: { t: '2026-12-28T05:00:00Z', o: 100, c: symbol === 'AMD' ? 96 : 100 } }])));
     if (url.pathname === '/v2/assets/AMD') return Response.json({ symbol: 'AMD', tradable: true, status: 'active', class: 'us_equity' });
     if (url.pathname === '/v1beta1/news') return Response.json({ news: [{ id: 4, created_at: stamp, updated_at: stamp, symbols: ['AMD'] }] });
@@ -37,6 +37,8 @@ test('equity study collects point-in-time news, later quotes, SPY and a prospect
     return Response.json({ quotes: { SPY: quote(600), AMD: quote(now - start >= 1800000 ? 100 : 96) } });
   };
   const options = { file: join(root, 'research.sqlite'), scope: 'customer', clock: () => now,
+    universe: { at: start, id: 'a'.repeat(64), selection: ['AMD','AAPL','MSFT'].map((symbol,i) =>
+      ({ symbol, cik: 2488 + i, forecast: 0.05 })) },
     adapter, secret: { apiKeyId: 'fixture', apiSecret: 'fixture-secret', environment: 'paper' }, fetchImpl };
   const first = await researchTick(options);
   assert.equal(first.symbol, 'AMD');
@@ -46,7 +48,7 @@ test('equity study collects point-in-time news, later quotes, SPY and a prospect
   db.close();
   assert.equal(frame.issuer.latest.accession, '0000002488-26-000002');
   assert.equal(frame.issuer.window.length, 1);
-  assert.deepEqual(frame.x.slice(-2), [1, 1]);
+  assert.deepEqual(frame.x.slice(-3), [1, 1, 0.05]);
   now += 300000;
   assert.equal((await researchTick(options)).pending, 'Awaiting outcome');
   now += 1501000;
@@ -85,7 +87,7 @@ test('paper execution sends a fixed one-share FOK, looks up the client ID and bl
   };
   assert.throws(() => paperOrders({ secret: { ...secret, environment: 'live' }, snapshot }));
   const port = paperOrders({ secret, snapshot, current: async () => {}, fetchImpl });
-  const order = { symbol: 'AMD', request: 'fixture', status: 'entry-unknown', limit: 95250000 };
+  const order = { symbol: 'AMD', request: 'fixture', rule: 'AMD:2488:' + 'a'.repeat(64), status: 'entry-unknown', limit: 95250000 };
   assert.equal((await port.preflight(order, 'buy')).cash, 500000000);
   await port.submit(order);
   assert.equal((await port.lookup(order)).price, 95240000);

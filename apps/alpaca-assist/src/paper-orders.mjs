@@ -1,5 +1,5 @@
 import { unit } from '@red-cup-engineering/financial-brokerage-engine/experiment';
-import { book, equityStudy } from './equity-study.mjs';
+import { book } from './equity-study.mjs';
 
 const paper = 'https://paper-api.alpaca.markets';
 const data = 'https://data.alpaca.markets';
@@ -24,8 +24,10 @@ export function paperOrders({ secret, snapshot, current, fetchImpl = fetch }) {
     guard(response.ok);
     return response.json();
   }
-  async function preflight({ symbol }, side) {
-    guard(equityStudy.spec.names.includes(symbol));
+  const eligible = (symbol, rule) => /^[A-Z]{1,5}$/u.test(symbol) && symbol !== 'SPY' &&
+    typeof rule === 'string' && rule.startsWith(symbol + ':') && /^[A-Z]+:[1-9]\d*:[a-f0-9]{64}$/u.test(rule);
+  async function preflight({ symbol, rule }, side) {
+    guard(eligible(symbol, rule));
     const account = await request('/v2/account');
     guard(account.id === snapshot.account && account.currency === 'USD' && account.status === 'ACTIVE' &&
       account.trading_blocked === false && account.account_blocked === false && !account.trade_suspended_by_user);
@@ -42,8 +44,8 @@ export function paperOrders({ secret, snapshot, current, fetchImpl = fetch }) {
     return { price: side === 'buy' ? q.ask : Math.floor(q.bid / 10000) * 10000, at: q.time,
       cash: money(account.cash), available: money(account.buying_power) };
   }
-  async function submit({ request: client, symbol, status, limit }) {
-    guard(equityStudy.spec.names.includes(symbol) && ['entry-unknown', 'exit-unknown'].includes(status));
+  async function submit({ request: client, symbol, status, limit, rule }) {
+    guard(eligible(symbol, rule) && ['entry-unknown', 'exit-unknown'].includes(status));
     const side = status === 'entry-unknown' ? 'buy' : 'sell';
     const cents = Math.floor(limit / 10000);
     guard(Number.isSafeInteger(cents) && cents > 0);

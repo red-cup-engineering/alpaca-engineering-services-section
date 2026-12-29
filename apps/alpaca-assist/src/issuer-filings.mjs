@@ -1,8 +1,3 @@
-// Fixed identifiers for the prospective cohort. Never infer a historical
-// listing from today's ticker, or silently replace an issuer on delisting.
-const issuers = Object.freeze({
-  AAPL: '0000320193', AMD: '0000002488', JPM: '0000019617', MSFT: '0000789019',
-});
 const host = 'https://data.sec.gov';
 const lookback = 72 * 3600000;
 export const issuerSources = {
@@ -11,9 +6,9 @@ export const issuerSources = {
 };
 const valid = ok => { if (!ok) throw new Error('incomplete-issuer-evidence'); };
 
-export async function issuerEvents(read, symbol, cutoff) {
-  valid(Object.hasOwn(issuers, symbol));
-  const cik = issuers[symbol];
+export async function issuerEvents(read, symbol, cutoff, issuer) {
+  valid(Number.isSafeInteger(issuer) && issuer > 0);
+  const cik = String(issuer).padStart(10,'0');
   const { value, receivedAt } = await read(host + '/submissions/CIK' + cik + '.json');
   valid(value.cik === cik && value.tickers.includes(symbol));
   const { accessionNumber, form, acceptanceDateTime, items } = value.filings.recent;
@@ -36,15 +31,3 @@ export async function issuerEvents(read, symbol, cutoff) {
   const window = records.filter(row => row.accepted >= cutoff - lookback);
   return { symbol, cik, receivedAt, latest: records[0] ?? null, window };
 }
-
-// This public archive has no access to broker credentials or order routing.
-// A signal separately re-reads the selected issuer at its actual cutoff.
-export const issuerArchive = {
-  ...issuerSources, public: true,
-  spec: { version: 1, title: 'SEC issuer observations', kind: 'reference', issuers, lookback, features: [] },
-  async collect({ read, startedAt }) {
-    const issuers = [];
-    for (const symbol of Object.keys(issuerArchive.spec.issuers)) issuers.push(await issuerEvents(read, symbol, startedAt));
-    return { skip: 'Issuer filings observed', issuers };
-  },
-};

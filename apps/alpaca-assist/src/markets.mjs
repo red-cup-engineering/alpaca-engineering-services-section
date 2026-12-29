@@ -1,0 +1,175 @@
+import { fit, unit } from '@red-cup-engineering/financial-brokerage-engine/experiment';
+import { observe, portfolioReport } from '@red-cup-engineering/financial-brokerage-engine/portfolio';
+
+const sec = 'https://data.sec.gov', feed = 'https://data.alpaca.markets';
+const revenue = ['RevenueFromContractWithCustomerExcludingAssessedTax','Revenues'];
+const income = 'OperatingIncomeLoss';
+const day = 86400000;
+const clamp = v => Math.min(1,Math.max(-1,v));
+const valid = ok => { if (!ok) throw Error('invalid-xbrl'); };
+const supported = new Set(['Nasdaq','NYSE','CBOE','TXSE']);
+const lots = { BTC: 0.0001, ETH: 0.001, SOL: 0.01, LTC: 0.1, LINK: 0.1, DOGE: 10, AVAX: 0.1,
+  SHIB: 100000, BCH: 0.01, BAT: 10, CRV: 1, SUSHI: 1, UNI: 1, XRP: 1, DOT: 1, AAVE: 0.01,
+  XTZ: 1, GRT: 10, YFI: 0.001, USDC: 1, USDT: 1, ADA: 1 };
+
+function quarters(at) {
+  // Full calendar frames with an 80-day reporting allowance. SEC frames
+  // can contain later restatements. Receipt time is the sole as-of boundary.
+  const d = new Date(at - 80 * day);
+  const end = d.getUTCFullYear() * 4 + Math.floor(d.getUTCMonth() / 3) - 1;
+  return Array.from({ length: 12 }, (_,i) => {
+    const n = end - 11 + i;
+    return 'CY' + Math.floor(n / 4) + 'Q' + (n % 4 + 1);
+  });
+}
+export function comparable(a,b) {
+  if (!a || !b || a.tag !== b.tag || Math.abs((a.end - b.end) / day - 365) > 12 ||
+      Math.abs(a.days - b.days) > 8) return null;
+  const growth = a.sales / b.sales - 1, margin = a.op / a.sales, delta = margin - b.op / b.sales;
+  const eligible = Math.min(a.sales,b.sales) >= 10000000 && Math.abs(margin) <= 1 &&
+    Math.abs(b.op / b.sales) <= 1 && Math.abs(growth) <= 1;
+  return { eligible, growth, margin, delta, x: [1, clamp(growth), clamp(margin), clamp(delta),
+    clamp(growth) * clamp(delta)] };
+}
+async function frame(read, q) {
+  const facts = new Map();
+  for (const tag of [income,...revenue]) {
+    const { data: packet } = await read(sec + '/api/xbrl/frames/us-gaap/' + tag + '/USD/' + q + '.json');
+    valid(packet.tag === tag && packet.ccp === q && packet.taxonomy === 'us-gaap' &&
+      packet.uom === 'USD' && packet.pts === packet.data.length && packet.pts > 0);
+    const seen = new Set();
+    for (const f of packet.data) {
+      valid(Number.isSafeInteger(f.cik) && !seen.has(f.cik));
+      seen.add(f.cik);
+      const end = Date.parse(f.end), days = (end - Date.parse(f.start)) / day + 1;
+      if (!(days >= 75 && days <= 105 && Number.isFinite(f.val)) || !f.accn) continue;
+      if (tag === income) facts.set(f.cik,{ op: f.val, end, days, filing: f.accn });
+      else {
+        const r = facts.get(f.cik);
+        if (r && !r.tag && r.end === end && r.days === days && f.val > 0 && r.filing === f.accn)
+          Object.assign(r,{ sales: f.val, tag });
+      }
+    }
+  }
+  for (const [k,f] of facts) if (!f.tag) facts.delete(k);
+  return facts;
+}
+const predict = (beta,x) => beta.reduce((s,b,i) => s + b * x[i], 0);
+export function panelModel(frames, periods) {
+  // Train on all comparable CIKs, including names no longer in the listing
+  // directory. The current directory is used only for the forward watchlist.
+  const pairs = frames.map((m,i) => {
+    const rows = new Map();
+    if (i >= 4) for (const [cik,a] of m) {
+      const pair = comparable(a,frames[i-4].get(cik));
+      if (pair) rows.set(cik,pair);
+    }
+    return rows;
+  });
+  const train = [], evaluation = [];
+  let beta;
+  for (let i = 4; i < pairs.length - 1; i++) {
+    const test = i >= pairs.length - 4;
+    if (test && !beta) {
+      if (train.length < 100) throw Error('short-training-panel');
+      beta = fit(train,5);
+    }
+    let count = 0, squared = 0, prior = 0, persistence = 0;
+    for (const [cik,r] of pairs[i]) {
+      const next = pairs[i+1].get(cik);
+      if (!r.eligible || !next || Math.abs((frames[i+1].get(cik).end - frames[i].get(cik).end) / day - 91) > 15) continue;
+      const target = clamp(next.delta);
+      if (!test) train.push({ x: r.x, target, prior: 0 });
+      else {
+        squared += (target - predict(beta,r.x)) ** 2;
+        prior += target ** 2;
+        persistence += (target - clamp(r.delta)) ** 2;
+        count++;
+      }
+    }
+    if (test) {
+      if (!count) throw Error('empty-evaluation-panel');
+      evaluation.push({ target: periods[i+1], count, mse: squared / count, flat: prior / count, persistence: persistence / count });
+    }
+  }
+  return { beta, training: train.length, evaluation, pairs: pairs.at(-1) };
+}
+
+async function discover({ at, read }) {
+  const { data: listing } = await read('https://www.sec.gov/files/company_tickers_exchange.json');
+  valid(listing.fields.join(',') === 'cik,name,ticker,exchange');
+  const listed = new Map();
+  for (const [cik,name,ticker,exchange] of listing.data) {
+    if (supported.has(exchange) && /^[A-Z][A-Z.-]{0,9}$/u.test(ticker) && !listed.has(cik))
+      listed.set(cik,{ name, symbol: ticker, exchange });
+  }
+  const periods = quarters(at), frames = [];
+  for (const q of periods) frames.push(await frame(read,q));
+  const { pairs, ...model } = panelModel(frames,periods);
+  const rows = [];
+  let comparable = 0;
+  for (const [cik,r] of pairs) {
+    if (!listed.has(cik)) continue;
+    comparable++;
+    if (!r.eligible) continue;
+    const current = frames.at(-1).get(cik), previous = frames.at(-5).get(cik);
+    rows.push({ cik, ...listed.get(cik), growth: r.growth, margin: r.margin, change: r.delta,
+      forecast: predict(model.beta,r.x), filing: current.filing, prior: previous.filing,
+      periodEnd: current.end, tag: current.tag, sales: current.sales, operatingIncome: current.op });
+  }
+  rows.sort((a,b) => b.forecast - a.forecast || a.cik - b.cik);
+  valid(rows.length > 0);
+  return { at, periods, listed: listed.size, comparable, rows, model };
+}
+function quotes(packet, selected, crypto) {
+  if (!packet.quotes) throw Error('missing-quote-panel');
+  const out = [];
+  for (const [key,q] of Object.entries(packet.quotes)) {
+    const meta = selected.get(key);
+    if (!meta) throw Error('wrong-quote-symbol');
+    const { symbol, lot } = meta;
+    if (![q.ap,q.bp,q.bs,q.as].every(v => Number.isFinite(v) && v > 0)) continue;
+    const ask = Math.ceil(q.ap * unit * lot);
+    out.push({ symbol, group: String(meta.cik ?? key), sector: meta.exchange ?? 'crypto', rule: key + ':' + lot,
+      bid: Math.floor(q.bp * unit * lot), ask, buySize: q.bs / lot, sellSize: q.as / lot, time: Date.parse(q.t),
+      signal: meta.forecast ?? 0, fee: Math.ceil(ask * (crypto ? 0.0025 : 0.0001)) });
+  }
+  return out;
+}
+async function sample({ read, state, catalog, feeds }) {
+  const crypto = new Map(Object.entries(lots).map(([symbol,lot]) => [symbol + '/USD',{symbol, lot}]));
+  const response = await read(feed + '/v1beta3/crypto/us/latest/quotes?symbols=' + [...crypto.keys()].join(','));
+  const result = { crypto: observe(state?.crypto, quotes(response.data, crypto, true), response.at),
+    stocks: state?.stocks ?? null, equityFeed: 'No deployment stock feed' };
+  if (feeds.equities && catalog) {
+    const wanted = new Map();
+    for (const r of state?.stocks?.pending?.rows ?? []) wanted.set(r.symbol, { ...r, cik: r.group, lot: 1 });
+    const names = [...catalog.rows.slice(0,100), ...catalog.rows.slice(-100)];
+    for (const r of names) wanted.set(r.symbol, { ...r, lot: 1 });
+    const rows = [];
+    let now;
+    for (let i = 0; i < wanted.size; i += 100) {
+      const symbols = [...wanted.keys()].slice(i,i+100).join(',');
+      const packet = await read(feed + '/v2/stocks/quotes/latest?feed=iex&symbols=' + encodeURIComponent(symbols));
+      now = packet.at;
+      rows.push(...quotes(packet.data,wanted,false));
+    }
+    const parts = new Intl.DateTimeFormat('en-US',{ timeZone:'America/New_York',hourCycle:'h23',hour:'2-digit' });
+    const hour = Number(parts.format(now));
+    result.stocks = observe(state?.stocks, rows, now, hour >= 10 && hour < 14 && now - catalog.at < 36 * 3600000);
+    result.equityFeed = 'IEX deployment feed';
+  }
+  return result;
+}
+function report({ catalog, state }) {
+  return { title: 'Operating margin research', coverage: { listed: catalog?.listed ?? 0, comparable: catalog?.comparable ?? 0, eligible: catalog?.rows.length ?? 0,
+    quarters: catalog?.periods.length ?? 0, crypto: state?.crypto.available ?? 0 },
+    selection: catalog?.rows.filter(r => r.forecast > 0 && /^[A-Z]{1,5}$/u.test(r.symbol))
+      .sort((a,b) => b.sales - a.sales || a.cik - b.cik).slice(0,32)
+      .map(({ symbol, cik, forecast, filing }) => ({ symbol, cik, forecast, filing })),
+    model: catalog?.model, periods: catalog?.periods, leaders: catalog?.rows.slice(0,12),
+    laggards: catalog?.rows.slice(-12).reverse(), equityFeed: state?.equityFeed,
+    portfolios: { crypto: portfolioReport(state?.crypto), stocks: portfolioReport(state?.stocks) } };
+}
+export const alpacaMarkets = { id: 'alpaca', origins: [sec,'https://www.sec.gov',feed],
+  refresh: 86400000, discover, sample, report };

@@ -1,15 +1,11 @@
-import { issuerArchive, issuerEvents, issuerSources } from './issuer-filings.mjs';
+import { issuerEvents, issuerSources } from './issuer-filings.mjs';
 import { unit } from '@red-cup-engineering/financial-brokerage-engine/experiment';
 
-// A prospective, fixed universe experiment. Delisted and halted names stay
-// in the coverage checks. No retrospective substitution of successful names.
-const names = Object.keys(issuerArchive.spec.issuers);
-const symbols = [...names, 'SPY'].join(',');
 const spec = {
-  kind: 'equity', version: 2, issuerSource: issuerArchive.spec, title: 'Intraday reversal · US equities', names, minutes: 30,
-  selection: 'first eligible sample after 10:00 New York, largest opening lag versus SPY',
+  kind: 'equity', version: 3, title: 'Intraday reversal · US equities', minutes: 30,
+  selection: 'up to 32 largest sales with positive predicted margin change, first sample after 10:00 New York, largest opening lag versus SPY',
   benchmark: 'SPY', feed: 'iex', forecastUnit: 'net excess return', minimumEdge: 0.001,
-  features: ['intercept', 'relative move', 'market move', 'spread', 'imbalance', 'news count', '8-K or amendment in 72h', 'item 2.02 in 72h'],
+  features: ['intercept', 'relative move', 'market move', 'spread', 'imbalance', 'news count', '8-K or amendment in 72h', 'item 2.02 in 72h', 'margin forecast'],
 };
 const data = 'https://data.alpaca.markets';
 const live = 'https://api.alpaca.markets', paper = 'https://paper-api.alpaca.markets';
@@ -25,7 +21,7 @@ export function book(symbol, q) {
     bidSize: q.bs, askSize: q.as, fee: Math.ceil(q.ap * unit / 10000) };
 }
 
-async function collect({ read, startedAt, pending, lastGroup, environment }) {
+async function collect({ read, startedAt, pending, lastGroup, environment, universe }) {
   requireData(['paper','live'].includes(environment));
   const broker = environment === 'paper' ? paper : live;
   const { value: clock } = await read(broker + '/v2/clock');
@@ -37,8 +33,17 @@ async function collect({ read, startedAt, pending, lastGroup, environment }) {
   if (pending && group !== pending.group) return { skip: 'Session gap · manual reconciliation required' };
   if (!pending && (lastGroup === group || hour !== 10 || Date.parse(clock.next_close) < startedAt + 3600000))
     return { skip: 'Waiting for next 10 AM session sample' };
-  let selected = pending?.symbol, relative, benchmarkMove, issuer, articles = 0;
+  let selected = pending?.symbol, relative, benchmarkMove, issuer, company, articles = 0;
   if (!pending) {
+    if (!universe || universe.at > startedAt || startedAt - universe.at > 36 * 3600000)
+      return { skip: 'Waiting for a current issuer panel' };
+    const panel = universe.selection;
+    requireData(Array.isArray(panel) && panel.length >= 3 && panel.length <= 32 &&
+      panel.every(c => /^[A-Z]{1,5}$/u.test(c.symbol) && c.symbol !== 'SPY' && c.forecast > 0 && Number.isFinite(c.forecast)) &&
+      new Set(panel.map(c => c.cik)).size === panel.length);
+    const names = panel.map(c => c.symbol);
+    requireData(new Set(names).size === names.length);
+    const symbols = [...names, 'SPY'].join(',');
     const { value: snapshots } = await read(data + '/v2/stocks/snapshots?symbols=' + symbols + '&feed=' + spec.feed);
     const move = symbol => {
       const bar = snapshots[symbol]?.dailyBar;
@@ -63,16 +68,17 @@ async function collect({ read, startedAt, pending, lastGroup, environment }) {
       ids.add(item.id);
     }
     articles = ids.size;
-    issuer = await issuerEvents(read, selected, startedAt);
+    company = panel.find(c => c.symbol === selected);
+    issuer = await issuerEvents(read, selected, startedAt, company.cik);
   }
   const { value } = await read(data + '/v2/stocks/quotes/latest?symbols=' + selected + ',SPY&feed=' + spec.feed);
   const quote = book(selected, value.quotes[selected]), benchmark = book('SPY', value.quotes.SPY);
   requireData(Math.abs(quote.time - benchmark.time) < 30000);
-  if (pending) return { quote, benchmark };
+  if (pending) return { quote, benchmark, rule: pending.rule };
   const midpoint = (quote.ask + quote.bid) / 2;
-  return { group, quote, benchmark, issuer, exitAt: startedAt + spec.minutes * 60000, prior: 0,
+  return { group, quote, benchmark, issuer, rule: selected + ':' + company.cik + ':' + universe.id, exitAt: startedAt + spec.minutes * 60000, prior: 0,
     x: [1, relative * 10, benchmarkMove * 10, 100 * (quote.ask - quote.bid) / midpoint,
       (quote.bidSize - quote.askSize) / (quote.bidSize + quote.askSize), articles / 10,
-      Number(issuer.window.length > 0), Number(issuer.window.some(row => row.items.includes('2.02')))] };
+      Number(issuer.window.length > 0), Number(issuer.window.some(row => row.items.includes('2.02'))), company.forecast] };
 }
 export const equityStudy = { spec, collect, public: false, ...issuerSources, origins: { ...issuerSources.origins, [data]: auth, [live]: auth, [paper]: auth } };

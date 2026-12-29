@@ -20,18 +20,23 @@ attempts to exit at the horizon. A halt or a missed fill can leave the share
 open. Paper results exclude fees absent from the order response. Review
 open positions at the broker before pausing, disabling or disconnecting.
 
-The scheduled study observes AAPL, AMD, JPM and MSFT during the 10 AM
-New York hour and records the largest opening lag against SPY. It reads
-asset status, contemporaneous news counts, SEC events and IEX quotes, tracks a later
-entry quote and scores a 30-minute forecast against SPY. A one basis point
-cost on each side is a simulation assumption. This fixed prospective sample
-does not represent the entire equity market.
+The independent daily scan joins the SEC exchange directory with twelve
+quarters of [XBRL frames](https://www.sec.gov/search-filings/edgar-application-programming-interfaces).
+It measures year-over-year sales growth and operating margin changes.
+Eligible companies have at least $10 million of quarterly sales in both
+periods, absolute margins at most one and sales growth no larger than 100%.
+The frozen model estimates next quarter's change in margin. Frames can
+include later revisions, so historical forecast errors are descriptive.
+The upper and lower forecast groups form a deployment-level IEX test panel
+if a market-data subscription is configured. Public USD crypto pairs provide
+an independent continuous simulation with a 25 basis point cost assumption
+per side. Neither test portfolio can send orders.
 
-The [SEC submissions feed](https://www.sec.gov/search-filings/edgar-application-programming-interfaces)
-runs every six hours without a customer key. It stores all four original
-responses. At the decision cutoff the equity worker also requests the
-selected issuer directly. Two binary features summarize the prior 72 hours,
-presence of a Form 8-K or amendment and presence of item 2.02 in those
-filings. The archive distinguishes SEC acceptance time from local receipt
-time. Amendments are separate records. These are metadata signals only.
-The study makes no claim about guidance language, sentiment or causality.
+The customer paper experiment selects up to 32 issuers by quarterly sales
+among positive margin forecasts. It records the exact panel, measures the
+largest opening lag versus SPY in the 10 AM New York hour and verifies the
+selected asset. It checks recent news, issuer 8-K and amendment metadata,
+and item 2.02 at the decision cutoff. The experiment scores a 30-minute
+forecast against later IEX quotes for the stock and SPY. One basis point
+on each side is a simulation assumption. Changing the experiment invalidates
+old test-order approval.
