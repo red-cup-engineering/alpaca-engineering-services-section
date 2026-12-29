@@ -1,5 +1,7 @@
 # Alpaca ASSIST
 
+See the [engineering guide](../../AGENTS.md) for product design, terminology and code ownership.
+
 Run `PORT=8102 scripts/financial-assist alpaca` from the computer systems
 section using Node 24. Preserve the incoming Host header on HTTPS for
 `alpaca.assist.561.group`. Register `https://alpaca.assist.561.group/oauth/google/callback`.
