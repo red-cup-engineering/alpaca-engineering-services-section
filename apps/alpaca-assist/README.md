@@ -86,6 +86,38 @@ are a selected universe, prices lack dividend adjustments, and quarter-end
 marks cannot establish attainable fills. No investment decision follows
 from this test. It does not evaluate the operating margin model.
 
+## Keyless daily stock prices
+
+The scheduled worker reads the NAV history and public **Export All
+Holdings** files from the [Schwab U.S. Broad Market ETF](https://www.schwabassetmanagement.com/products/schb).
+These are fund valuations. It has no exchange quote, trade size, intraday
+time, halt status, opening price or guaranteed fill from these files.
+Only the separately entitled IEX path can supply quotes for order research.
+
+For a disclosed dollar balance `D` with portfolio weight `W`, a holding
+of `N` shares at weight `w` has an estimated USD price `D × w / (W × N)`.
+Both weights must use the same units. Compute cents with BigInt at both
+ends of each weight's rounding range. Discard a mark if the results
+disagree. A valid file has the expected date and columns, near-unit
+total weights, a usable cash anchor, at least 1,000 priced US equities
+and at least 200 of the first 250 candidate values within 0.05 cents of
+a whole cent. Store raw bytes and receipt times for offline replay.
+
+Every four hours check for a new fund date. Wait an hour after a calendar
+failure. Retry a missing holdings file after fifteen minutes. After two
+failures on an older date, break the study window before continuing.
+Never skip a missing newest file. Keep the original decision if the same
+date is republished. A change to ticker, FIGI or listing exchange breaks
+the price series. Quarantine moves beyond 30% on a measured leg. These
+checks cannot reliably detect smaller splits, spinoffs, dividends or
+stale marks. The fund's holdings change and omit many listed stocks.
+
+The study in `stockStudy.research` ranks a stock panel separately from
+the intraday IEX experiments, issuer forecast and crypto simulation.
+Only groups selected after initial collection and known before entry
+can add a forward observation. The historical screen can generate and
+discard hypotheses. It cannot verify order execution or total returns.
+
 ## Private IEX and delayed reference prices
 
 Each connected account runs an independent one-hour study in addition

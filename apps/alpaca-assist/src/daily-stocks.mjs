@@ -101,7 +101,7 @@ export function stockFrame(page,date) {
   return { id:page.id,at,received:page.at,rows,omitted:securities.length-rows.length };
 }
 
-export async function dailyStocks(previous,at,read) {
+export async function dailyStocks(previous,at,read,version=2) {
   if (previous?.next>at) return previous;
   const s=structuredClone(previous ?? { study:startRanking('daily'),sessions:0,missing:[],count:0 });
   s.next=at+hour;
@@ -138,7 +138,7 @@ export async function dailyStocks(previous,at,read) {
     }
     frame.historical=!previous?.initialized || date!==s.latest || at-Date.parse(date)>4*day;
     frame.gap=Boolean(s.gap);
-    rankFrame(s.study,frame);
+    rankFrame(s.study,frame,version);
     s.cursor=date;
     s.date=date;
     s.id=frame.id;

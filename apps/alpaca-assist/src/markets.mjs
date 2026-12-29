@@ -229,7 +229,7 @@ async function sample({ read, state, catalog, feeds, research, at }) {
       result.gaps.push({ stream:'Form 4',reason:result.filings.status,retryAfter:result.filings.next });
   }
   if (research?.version>=7) {
-    result.daily=await dailyStocks(state?.daily,at,read);
+    result.daily=await dailyStocks(state?.daily,at,read,research.version>=8 ? 2 : 1);
     if (result.daily.status!=='Awaiting next trading date')
       result.gaps.push({ stream:'Daily US stocks',reason:result.daily.status,retryAfter:result.daily.next });
     if (!feeds.equities) result.equityFeed=result.daily.count ?
