@@ -46,7 +46,7 @@ test('equity study collects point-in-time news, later quotes, SPY and a prospect
   const { frame } = JSON.parse(readBlob(options.file,first.id));
   assert.equal(frame.issuer.latest.accession, '0000002488-26-000002');
   assert.equal(frame.issuer.window.length, 1);
-  assert.deepEqual(frame.x.slice(-3), [1, 1, 0.05]);
+  assert.deepEqual(frame.x.slice(-4,-1), [1, 1, 0.05]);
   now += 300000;
   assert.equal((await researchTick(options)).pending, 'Awaiting outcome');
   now += 1501000;

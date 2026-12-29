@@ -5,7 +5,7 @@ const spec = {
   kind: 'equity', version: 4, title: 'Intraday reversal · US equities', minutes: 30,
   selection: 'up to 32 largest sales with positive predicted margin change, first sample after 10:00 New York, largest opening lag versus SPY',
   benchmark: 'SPY', feed: 'iex', forecastUnit: 'net excess return', minimumEdge: 0.001,
-  features: ['intercept', 'relative move', 'market move', 'spread', 'imbalance', 'news count', '8-K or amendment in 72h', 'item 2.02 in 72h', 'margin forecast'],
+  features: ['intercept', 'relative move', 'market move', 'spread', 'imbalance', 'news count', '8-K or amendment in 72h', 'item 2.02 in 72h', 'margin forecast', 'cited revision'],
 };
 const data = 'https://data.alpaca.markets';
 const live = 'https://api.alpaca.markets', paper = 'https://paper-api.alpaca.markets';
@@ -33,7 +33,7 @@ async function collect({ read, startedAt, pending, lastGroup, environment, unive
   if (pending && group !== pending.group) return { abandon:'Session ended without an executable mark' };
   if (!pending && (lastGroup === group || hour !== 10 || Date.parse(clock.next_close) < startedAt + 3600000))
     return { skip: 'Waiting for next 10 AM session sample' };
-  let selected = pending?.symbol, relative, benchmarkMove, issuer, company, articles = 0;
+  let selected = pending?.symbol, relative, benchmarkMove, issuer, company, documents = [], articles = 0;
   if (pending) {
     const { value:asset } = await read(broker + '/v2/assets/' + selected);
     if (asset.symbol !== selected || asset.status !== 'active' || asset.tradable !== true ||
@@ -73,6 +73,7 @@ async function collect({ read, startedAt, pending, lastGroup, environment, unive
       const published = Date.parse(item.created_at);
       requireData(item.id != null && item.symbols.includes(selected) && published >= startedAt - 3600000 &&
         published <= startedAt && Date.parse(item.updated_at) <= startedAt && Date.parse(item.updated_at) >= published);
+      if (typeof item.headline === 'string' && documents.length < 4) documents.push(item.headline.slice(0,800));
       ids.add(item.id);
     }
     articles = ids.size;
@@ -83,9 +84,9 @@ async function collect({ read, startedAt, pending, lastGroup, environment, unive
   requireData(Math.abs(quote.time - benchmark.time) < 30000);
   if (pending) return { quote, benchmark, rule: pending.rule };
   const midpoint = (quote.ask + quote.bid) / 2;
-  return { group, quote, benchmark, issuer, security:company.security, rule: selected + ':' + company.cik + ':' + universe.id, exitAt: startedAt + spec.minutes * 60000, prior: 0,
+  return { group, quote, benchmark, issuer, documents, security:company.security, rule: selected + ':' + company.cik + ':' + universe.id, exitAt: startedAt + spec.minutes * 60000, prior: 0,
     x: [1, relative * 10, benchmarkMove * 10, 100 * (quote.ask - quote.bid) / midpoint,
       (quote.bidSize - quote.askSize) / (quote.bidSize + quote.askSize), articles / 10,
-      Number(issuer.window.length > 0), Number(issuer.window.some(row => row.items.includes('2.02'))), company.forecast] };
+      Number(issuer.window.length > 0), Number(issuer.window.some(row => row.items.includes('2.02'))), company.forecast,0] };
 }
 export const equityStudy = { spec, collect, public: false, ...issuerSources, origins: { ...issuerSources.origins, [data]: auth, [live]: auth, [paper]: auth } };
