@@ -2,7 +2,7 @@ import { issuerEvents, issuerSources } from './issuer-filings.mjs';
 import { unit } from '@red-cup-engineering/financial-brokerage-engine/experiment';
 
 const spec = {
-  kind: 'equity', version: 3, title: 'Intraday reversal · US equities', minutes: 30,
+  kind: 'equity', version: 4, title: 'Intraday reversal · US equities', minutes: 30,
   selection: 'up to 32 largest sales with positive predicted margin change, first sample after 10:00 New York, largest opening lag versus SPY',
   benchmark: 'SPY', feed: 'iex', forecastUnit: 'net excess return', minimumEdge: 0.001,
   features: ['intercept', 'relative move', 'market move', 'spread', 'imbalance', 'news count', '8-K or amendment in 72h', 'item 2.02 in 72h', 'margin forecast'],
@@ -30,10 +30,17 @@ async function collect({ read, startedAt, pending, lastGroup, environment, unive
   const group = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/New_York' }).format(startedAt);
   const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'America/New_York', hour: '2-digit' }).format(startedAt));
   if (pending?.entry && startedAt < pending.exitAt) return { skip: 'Holding through forecast window' };
-  if (pending && group !== pending.group) return { skip: 'Session gap · manual reconciliation required' };
+  if (pending && group !== pending.group) return { abandon:'Session ended without an executable mark' };
   if (!pending && (lastGroup === group || hour !== 10 || Date.parse(clock.next_close) < startedAt + 3600000))
     return { skip: 'Waiting for next 10 AM session sample' };
   let selected = pending?.symbol, relative, benchmarkMove, issuer, company, articles = 0;
+  if (pending) {
+    const { value:asset } = await read(broker + '/v2/assets/' + selected);
+    if (asset.symbol !== selected || asset.status !== 'active' || asset.tradable !== true ||
+        (pending.security && asset.id !== pending.security) ||
+        universe?.selection?.some(r => r.symbol === selected && !pending.rule.startsWith(selected + ':' + r.cik + ':')))
+      return { abandon:'Security changed or no longer tradable' };
+  }
   if (!pending) {
     if (!universe || universe.at > startedAt || startedAt - universe.at > 36 * 3600000)
       return { skip: 'Waiting for a current issuer panel' };
@@ -57,6 +64,7 @@ async function collect({ read, startedAt, pending, lastGroup, environment, unive
     relative = candidates[0].move;
     const { value: asset } = await read(broker + '/v2/assets/' + selected);
     requireData(asset.symbol === selected && asset.status === 'active' && asset.tradable === true && asset.class === 'us_equity');
+    company = { ...panel.find(c => c.symbol === selected), security:asset.id ?? null };
     const query = new URLSearchParams({ symbols: selected, start: iso(startedAt - 3600000), end: iso(startedAt), limit: '50' });
     const { value } = await read(data + '/v1beta1/news?' + query);
     requireData(Array.isArray(value.news) && !value.next_page_token);
@@ -68,7 +76,6 @@ async function collect({ read, startedAt, pending, lastGroup, environment, unive
       ids.add(item.id);
     }
     articles = ids.size;
-    company = panel.find(c => c.symbol === selected);
     issuer = await issuerEvents(read, selected, startedAt, company.cik);
   }
   const { value } = await read(data + '/v2/stocks/quotes/latest?symbols=' + selected + ',SPY&feed=' + spec.feed);
@@ -76,7 +83,7 @@ async function collect({ read, startedAt, pending, lastGroup, environment, unive
   requireData(Math.abs(quote.time - benchmark.time) < 30000);
   if (pending) return { quote, benchmark, rule: pending.rule };
   const midpoint = (quote.ask + quote.bid) / 2;
-  return { group, quote, benchmark, issuer, rule: selected + ':' + company.cik + ':' + universe.id, exitAt: startedAt + spec.minutes * 60000, prior: 0,
+  return { group, quote, benchmark, issuer, security:company.security, rule: selected + ':' + company.cik + ':' + universe.id, exitAt: startedAt + spec.minutes * 60000, prior: 0,
     x: [1, relative * 10, benchmarkMove * 10, 100 * (quote.ask - quote.bid) / midpoint,
       (quote.bidSize - quote.askSize) / (quote.bidSize + quote.askSize), articles / 10,
       Number(issuer.window.length > 0), Number(issuer.window.some(row => row.items.includes('2.02'))), company.forecast] };

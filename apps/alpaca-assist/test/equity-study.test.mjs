@@ -56,7 +56,7 @@ test('equity study collects point-in-time news, later quotes, SPY and a prospect
   assert.equal(last.decision, 'Scored control observation');
   assert.equal(researchReport(options).seq, 3);
   assert.equal((await verifyResearch({ ...options, environment: 'paper' })).id, last.id);
-  assert.equal(calls, 10);
+  assert.equal(calls, 12);
 });
 
 import { paperOrders } from '../src/paper-orders.mjs';

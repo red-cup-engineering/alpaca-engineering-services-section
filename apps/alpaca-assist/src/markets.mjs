@@ -1,4 +1,4 @@
-import { fit, unit } from '@red-cup-engineering/financial-brokerage-engine/experiment';
+import { fit, unit, digest } from '@red-cup-engineering/financial-brokerage-engine/experiment';
 import { observe, portfolioReport } from '@red-cup-engineering/financial-brokerage-engine/portfolio';
 
 import { advanceMargins, marginReport } from './margin-search.mjs';
@@ -125,7 +125,9 @@ async function discover({ at, read, catalog, research }) {
     comparable++;
     if (!r.eligible) continue;
     const current = frames.at(-1).get(cik), previous = frames.at(-5).get(cik);
-    rows.push({ cik, ...listed.get(cik), growth: r.growth, margin: r.margin, change: r.delta,
+    const listing = listed.get(cik);
+    const identity = digest([cik,listing.symbol,listing.exchange]);
+    rows.push({ cik, ...listing, identity, observedAt:received, growth: r.growth, margin: r.margin, change: r.delta,
       forecast: predict(model.beta,r.x), filing: current.filing, prior: previous.filing,
       periodEnd: current.end, tag: current.tag, sales: current.sales, operatingIncome: current.op });
   }
@@ -145,45 +147,69 @@ function quotes(packet, selected, crypto) {
     const { symbol, lot } = meta;
     if (![q.ap,q.bp,q.bs,q.as].every(v => Number.isFinite(v) && v > 0)) continue;
     const ask = Math.ceil(q.ap * unit * lot);
-    out.push({ symbol, group: String(meta.cik ?? key), sector: meta.exchange ?? 'crypto', rule: key + ':' + lot,
+    out.push({ symbol, group: String(meta.cik ?? key), sector: meta.exchange ?? meta.sector ?? 'crypto',
+      rule:crypto ? key + ':' + lot : digest([key,String(meta.cik),meta.exchange,lot]),
       bid: Math.floor(q.bp * unit * lot), ask, buySize: q.bs / lot, sellSize: q.as / lot, time: Date.parse(q.t),
       signal: meta.forecast ?? 0, fee: Math.ceil(ask * (crypto ? 0.0025 : 0.0001)) });
   }
   return out;
 }
-async function sample({ read, state, catalog, feeds, research }) {
-  const crypto = new Map(Object.entries(lots).map(([symbol,lot]) => [symbol + '/USD',{symbol, lot}]));
-  const response = await read(feed + '/v1beta3/crypto/us/latest/quotes?symbols=' + [...crypto.keys()].join(','));
-  const result = { crypto: observe(state?.crypto, quotes(response.data, crypto, true), response.at, true,
-      research && { ...research, stream:"crypto" }),
-    stocks: state?.stocks ?? null, equityFeed: 'No deployment stock feed' };
-  if (feeds.equities && catalog) {
+async function sample({ read, state, catalog, feeds, research, at }) {
+  const result = { crypto:state?.crypto ?? null, stocks:state?.stocks ?? null,
+    equityFeed:'No deployment stock feed', gaps:[] };
+  async function collect(stream, work) {
+    try { result[stream] = await work(); }
+    catch (error) {
+      if (error.message !== 'feed-unavailable') throw error;
+      result.gaps.push({ stream,at, retryAfter:at + 300000 });
+    }
+  }
+  async function packet(url) {
+    const response = await read(url).catch(() => null);
+    if (!response?.data?.quotes) throw Error('feed-unavailable');
+    return response;
+  }
+  if (feeds.equities && catalog) await collect('stocks',async () => {
+    const listings = new Map(catalog.rows.map(r => [r.symbol,r]));
     const wanted = new Map();
-    for (const r of state?.stocks?.pending?.rows ?? []) wanted.set(r.symbol, { ...r, cik: r.group, lot: 1 });
     const names = [...catalog.rows.slice(0,100), ...catalog.rows.slice(-100)];
-    for (const r of names) wanted.set(r.symbol, { ...r, lot: 1 });
+    for (const r of names) wanted.set(r.symbol,{ ...r,lot:1 });
+    for (const prior of state?.stocks?.pending?.rows ?? []) {
+      const current = listings.get(prior.symbol);
+      if (!current || String(current.cik) !== prior.group) {
+        wanted.delete(prior.symbol);
+        result.gaps.push({ stream:'stocks',reason:'listing changed or missing',symbol:prior.symbol,at });
+      } else wanted.set(prior.symbol,{ ...current,lot:1 });
+    }
     const rows = [];
-    let now;
+    let now = at;
     for (let i = 0; i < wanted.size; i += 100) {
       const symbols = [...wanted.keys()].slice(i,i+100).join(',');
-      const packet = await read(feed + '/v2/stocks/quotes/latest?feed=iex&symbols=' + encodeURIComponent(symbols));
-      now = packet.at;
-      rows.push(...quotes(packet.data,wanted,false));
+      const page = await packet(feed + '/v2/stocks/quotes/latest?feed=iex&symbols=' + encodeURIComponent(symbols));
+      now = page.at;
+      rows.push(...quotes(page.data,wanted,false));
     }
     const parts = new Intl.DateTimeFormat('en-US',{ timeZone:'America/New_York',hourCycle:'h23',hour:'2-digit' });
     const hour = Number(parts.format(now));
-    result.stocks = observe(state?.stocks, rows, now, hour >= 10 && hour < 14 && now - catalog.at < 36 * 3600000,
-      research && { ...research, stream:"stocks" });
     result.equityFeed = 'IEX deployment feed';
-  }
+    return observe(state?.stocks, rows, now, hour >= 10 && hour < 14 && now - catalog.at < 36 * 3600000,
+      research && { ...research, stream:'stocks' });
+  });
+  await collect('crypto',async () => {
+    const crypto = new Map(Object.entries(lots).map(([symbol,lot]) => [symbol + '/USD',{symbol, lot}]));
+    const response = await packet(feed + '/v1beta3/crypto/us/latest/quotes?symbols=' + [...crypto.keys()].join(','));
+    return observe(state?.crypto, quotes(response.data,crypto,true), response.at,true,
+      research && { ...research,stream:'crypto' });
+  });
+  if (result.gaps.some(g => g.stream === 'stocks' && !g.symbol)) result.equityFeed = 'Deployment stock feed unavailable';
   return result;
 }
 function report({ catalog, state }) {
   return { title: 'Operating margin research', coverage: { listed: catalog?.listed ?? 0, comparable: catalog?.comparable ?? 0, eligible: catalog?.rows.length ?? 0,
-    quarters: catalog?.periods.length ?? 0, crypto: state?.crypto.available ?? 0 },
+    quarters: catalog?.periods.length ?? 0, feedGaps:state?.gaps ?? [], crypto: state?.crypto?.available ?? 0 },
     selection: catalog?.rows.filter(r => r.forecast > 0 && /^[A-Z]{1,5}$/u.test(r.symbol))
       .sort((a,b) => b.sales - a.sales || a.cik - b.cik).slice(0,32)
-      .map(({ symbol, cik, forecast, filing }) => ({ symbol, cik, forecast, filing })),
+      .map(({ symbol, cik, forecast, filing, identity, observedAt }) => ({ symbol, cik, forecast, filing, identity, observedAt })),
     marginResearch:marginReport(catalog?.margins), model: catalog?.model, periods: catalog?.periods, leaders: catalog?.rows.slice(0,12),
     laggards: catalog?.rows.slice(-12).reverse(), equityFeed: state?.equityFeed,
     portfolios: { crypto: portfolioReport(state?.crypto), stocks: portfolioReport(state?.stocks) } };
