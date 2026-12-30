@@ -9,6 +9,7 @@
     "directory": "services/strategy-program-synthesis-work-lot-service"
   },
   "exports": {
+    "./regression-program": "./src/regression-program.mjs",
     ".": "./src/synthesis.mjs",
     "./inference-market-runtime": "./src/inference-market-runtime.mjs",
     "./strategy-program-candidate-assay": "./src/strategy-program-candidate-assay.mjs",

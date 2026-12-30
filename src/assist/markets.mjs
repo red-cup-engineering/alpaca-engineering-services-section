@@ -1,7 +1,7 @@
 import { fit, unit, digest } from '@red-cup-engineering/financial-brokerage-engine/experiment';
 import { observe, portfolioReport } from '@red-cup-engineering/financial-brokerage-engine/portfolio';
 
-import { rankingReport } from '@red-cup-engineering/financial-brokerage-engine/ranking';
+import { rankingReport, refreshChallenger } from '@red-cup-engineering/financial-brokerage-engine/ranking';
 import { archivedStocks, issuerPanel, dailyStocks,stockReport,fundOrigin } from './daily-stocks.mjs';
 import { insiderFilings,filingReport } from './insider-filings.mjs';
 import { settlementPrices } from './settlement-prices.mjs';
@@ -234,6 +234,7 @@ async function sample({ read, state, catalog, feeds, research, at, earlierSample
   }
   const issuers=issuerPanel(state?.daily?.issuers,result.daily,catalog,at);
   if (issuers) result.daily={...result.daily,issuers};
+  refreshChallenger(result.daily.study,at);
   if (result.daily.status!=='Awaiting next trading date')
     result.gaps.push({ stream:'Daily US stocks',reason:result.daily.status,retryAfter:result.daily.next });
   if (!feeds.equities) result.equityFeed=result.daily.count ?
