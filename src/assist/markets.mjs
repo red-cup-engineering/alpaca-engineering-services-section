@@ -3,6 +3,7 @@ import { observe, portfolioReport } from '@red-cup-engineering/financial-brokera
 
 import { rankingReport, refreshChallenger } from '@red-cup-engineering/financial-brokerage-engine/ranking';
 import { archivedStocks, issuerPanel, dailyStocks,stockReport,fundOrigin } from './daily-stocks.mjs';
+import { intradayStocks, intradayReport, stockOrigins, stockRedirect } from './intraday.mjs';
 import { insiderFilings,filingReport } from './insider-filings.mjs';
 import { settlementPrices } from './settlement-prices.mjs';
 import { issuerReturns } from './issuer-returns.mjs';
@@ -235,6 +236,11 @@ async function sample({ read, state, catalog, feeds, research, at, earlierSample
   const issuers=issuerPanel(state?.daily?.issuers,result.daily,catalog,at);
   if (issuers) result.daily={...result.daily,issuers};
   refreshChallenger(result.daily.study,at);
+  if (feeds.intraday) {
+    result.intraday=await intradayStocks(state?.intraday,at,read);
+    if (result.intraday.status==='Capture incomplete')
+      result.gaps.push({stream:'Tradegate',reason:result.intraday.status,retryAfter:result.intraday.retry});
+  }
   if (result.daily.status!=='Awaiting next trading date')
     result.gaps.push({ stream:'Daily US stocks',reason:result.daily.status,retryAfter:result.daily.next });
   if (!feeds.equities) result.equityFeed=result.daily.count ?
@@ -251,7 +257,7 @@ function report({ catalog, state }) {
     selection: catalog?.rows.filter(r => r.forecast > 0 && /^[A-Z]{1,5}$/u.test(r.symbol))
       .sort((a,b) => b.sales - a.sales || a.cik - b.cik).slice(0,32)
       .map(({ symbol, cik, forecast, filing, identity, observedAt }) => ({ symbol, cik, forecast, filing, identity, observedAt })),
-    stockStudy:stockReport(state?.daily), ranking:rankingReport(state?.daily?.study),
+    intraday:intradayReport(state?.intraday),stockStudy:stockReport(state?.daily), ranking:rankingReport(state?.daily?.study),
     settlements:state?.settlements,filings:filingReport(state?.filings),
     returns:state?.issuers && { start:state.issuers.cohort?.at, count:state.issuers.cohort?.names.length,
       last:state.issuers.last,retryAt:state.issuers.retryAt },
@@ -259,7 +265,7 @@ function report({ catalog, state }) {
     laggards: catalog?.rows.slice(-12).reverse(), equityFeed: state?.equityFeed,
     portfolios: { crypto: portfolioReport(state?.crypto), stocks: portfolioReport(state?.stocks) } };
 }
-export const alpacaMarkets = { id: 'alpaca', origins: [sec,'https://www.sec.gov',feed,fundOrigin],
+export const alpacaMarkets = { id: 'alpaca', redirect:stockRedirect, origins: [sec,'https://www.sec.gov',feed,fundOrigin,...stockOrigins],
   refresh: 86400000, needsDiscovery:catalog => !catalog.margins ||
     !catalog.rows?.length || catalog.rows.some(r=>!r.identity || !Number.isSafeInteger(r.observedAt)),
   discover, sample, report };
