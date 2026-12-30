@@ -1,6 +1,6 @@
 import { digest } from '@red-cup-engineering/financial-brokerage-engine/experiment';
 import { replaySession } from '@red-cup-engineering/financial-brokerage-engine/bars';
-import { rankingReport } from '@red-cup-engineering/financial-brokerage-engine/ranking';
+import { rankingReport, researchHypotheses } from '@red-cup-engineering/financial-brokerage-engine/ranking';
 import { exchanges } from './daily-stocks.mjs';
 
 export const barOrigin='https://api.stocksscores.com';
@@ -37,13 +37,13 @@ export function parseBars(page,symbol) {
   return bars;
 }
 
-function universe(catalog,daily) {
+export function matchedListings(catalog,daily) {
   const listings=new Map(),seen=new Set(),names=[];
   for(const r of catalog?.rows ?? []) listings.set(r.symbol,listings.has(r.symbol)?null:r);
   for (const [key] of daily?.study?.previous ?? []) {
     const [,symbol,exchange]=key.split('/'),r=listings.get(symbol);
     if (!r?.identity || r.exchange!==exchanges[exchange] || !/^[A-Z]{1,5}$/.test(symbol) || seen.has(r.cik)) continue;
-    names.push({key:r.identity+'/'+key,symbol});
+    names.push({cik:r.cik,key:r.identity+'/'+key,symbol});
     seen.add(r.cik);
   }
   return names;
@@ -53,7 +53,7 @@ function universe(catalog,daily) {
 // until the next trading date and never add a late name to a scored batch.
 export async function usBars(prior,at,catalog,daily,read) {
   if (prior?.retry>at) return prior;
-  const names=universe(catalog,daily);
+  const names=matchedListings(catalog,daily);
   const date=daily?.date;
   const fresh=names.length>=8 && at-Date.parse(date)<7*day && at>=Date.parse(date);
   if (!fresh) return {...prior,status:'Waiting for matching listings',retry:at+step};
@@ -100,6 +100,7 @@ export async function usBars(prior,at,catalog,daily,read) {
       const cohort=++s.cohort;
       const previous=s.protocols[cohort];
       const study=replaySession(panel,id,previous);
+      await researchHypotheses(study,Math.max(...panel.map(p=>p.received)));
       s.protocols[cohort]=study;
       const count=panel.reduce((n,p)=>n+p.bars.length,0);
       const summary={id,key,cohort,date,end,count,received:Math.max(...panel.map(p=>p.received)),

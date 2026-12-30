@@ -43,8 +43,13 @@ function originalWorkReceiving(standing, request, winner, incumbent, usedOutcome
   }) };
 }
 
-export function createRecursiveStrategyProgramImprovement(providers) {
-  const required = ["synthesizePopulation", "assayProgram", "replayProgram", "evaluateProgram", "selectTournamentWinner", "reviewProgram", "recordGeneration", "promotePaperProgram", "readStandingOutcomes"];
+// Discovery workers can run counterfactual tournaments without possessing
+// any receiving or promotion authority. The host fixes this at construction.
+// A request cannot change the mode or turn a screen into accepted Work.
+export function createRecursiveStrategyProgramImprovement(providers, { discoveryOnly = false } = {}) {
+  if (typeof discoveryOnly !== "boolean") throw new TypeError("invalid-evolution-mode");
+  const required = ["synthesizePopulation", "assayProgram", "replayProgram", "evaluateProgram", "selectTournamentWinner", "recordGeneration"];
+  if (!discoveryOnly) required.push("reviewProgram", "promotePaperProgram", "readStandingOutcomes");
   if (required.some((key) => typeof providers?.[key] !== "function")) throw new TypeError("explicit-evolution-providers-required");
   return async function improve(request) {
     validateRequest(request);
@@ -89,7 +94,10 @@ export function createRecursiveStrategyProgramImprovement(providers) {
       const tournament = await providers.selectTournamentWinner({ generation, incumbent, evaluations, contextProduct: request.contextProduct, acceptanceSuite: request.acceptanceSuite });
       validateTournament(tournament, evaluations);
       let successor = null, review = null;
-      if (tournament.improvementEstablished) {
+      if (discoveryOnly) {
+        residues.push(Object.freeze({ disposition: tournament.improvementEstablished
+          ? "requires-forward-observations" : "no-screen-improvement" }));
+      } else if (tournament.improvementEstablished) {
         const winner = evaluations.find(({ index }) => index === tournament.winnerIndex);
         review = await providers.reviewProgram({
           source: winner.authored.candidate.strategySource,
@@ -180,7 +188,7 @@ export function createRecursiveStrategyProgramImprovement(providers) {
       scientificImprovementEstablished: null,
       orderExecutionEstablished: false,
       liveReadinessEstablished: false,
-      effect: "paper-strategy-program-lineage-only"
+      effect: discoveryOnly ? "discovery-only" : "paper-strategy-program-lineage-only"
     });
   };
 }

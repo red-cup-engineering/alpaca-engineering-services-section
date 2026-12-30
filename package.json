@@ -23,6 +23,7 @@
     "@red-cup-engineering/generated-strategy-fold-replay-service": "^0.1.2",
     "@red-cup-engineering/investment-research-work-lot-service": "^0.2.5",
     "@red-cup-engineering/issuer-research-media-service": "^0.2.0",
+    "@red-cup-engineering/trading-belief-service": "^0.1.0",
     "@red-cup-engineering/javascript-node-engineering-services-section": "^0.4.3",
     "@red-cup-engineering/json-engine": "^0.5.1",
     "@red-cup-engineering/json-schema-engineering-services-section": "^0.5.8",
