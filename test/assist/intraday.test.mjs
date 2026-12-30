@@ -44,3 +44,28 @@ test('duplicate minutes do not train twice and failed captures retain their orig
   assert.equal(failed.status,'Capture incomplete');
   assert.deepEqual(failed.latest,first.latest);
 });
+
+test('directory accepts exchange absolute and relative downloads and rejects other origins',async()=>{
+  const origin='https://www.cashmarket.deutsche-boerse.com';
+  const path='/resource/blob/1528/'+'a'.repeat(32)+'/data/t7-xetr-allTradableInstruments.csv';
+  const row=(symbol,type)=>['Active','Active','stock',symbol,...Array(14).fill(''),type].join(';');
+  const csv=['Market:;XETR','Date Last Update:;29.12.2026',row('ISIN','Instrument Type'),row(isin,'CS'),
+    ...Array.from({length:100},(_,i)=>row('US'+String(i).padStart(10,'0'),'CS'))].join('\n');
+  for(const prefix of ['',origin,'https://wrong.example']){
+    const urls=[];
+    const state=await intradayStocks(null,at,async url=>{
+      urls.push(url);
+      if (urls.length===1) return {data:Buffer.from('href="'+prefix+path+'"')};
+      if (url===origin+path) return {data:Buffer.from(csv),id:'csv',at};
+      if (url.endsWith('DGAT-pretrade')) return {data:{SourcePrefix:'DGAT-pretrade',CurrentFiles:[name]}};
+      return page([quote(1000)]);
+    });
+    if (prefix.includes('wrong')) {
+      assert.equal(urls.length,1);
+      assert.equal(state.failureStage,'security directory');
+    } else {
+      assert.equal(state.latest.count,1);
+      assert.equal(urls[1],origin+path);
+    }
+  }
+});

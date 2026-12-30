@@ -23,7 +23,7 @@ export function stockRedirect(from,to) {
 // Never use the local mnemonic as a US ticker.
 async function directory(read) {
   const index=await read(listing,'bytes');
-  const path=index.data.toString().match(/href="(\/resource\/blob\/1528\/[a-f0-9]{32}\/data\/t7-xetr-allTradableInstruments\.csv)"/)?.[1];
+  const path=index.data.toString().match(/href="(?:https:\/\/www\.cashmarket\.deutsche-boerse\.com)?(\/resource\/blob\/1528\/[a-f0-9]{32}\/data\/t7-xetr-allTradableInstruments\.csv)"/)?.[1];
   check(path);
   const page=await read(cash+path,'bytes');
   const [market,stamp,columns,...lines]=page.data.toString('latin1').split(/\r?\n/);
@@ -81,10 +81,13 @@ export async function intradayStocks(prior,at,read) {
   const state=structuredClone(prior ?? {study:startRanking('intraday'),backfill:startRanking('intraday')});
   if (state.retry>at) return state;
   const load=async name=>minuteFrame(await read(files+'/api/download/'+name,'bytes'),fileTime(name),state.directory.shares);
+  let stage='security directory';
+  delete state.failureStage;
   let replaying=false;
   state.checkedAt=at;
   try {
     if (!state.directory || at-state.directory.at>=day) state.directory=await directory(read);
+    stage='minute index';
     const index=await read(files+'/api/DGAT-pretrade');
     check(index.data.SourcePrefix==='DGAT-pretrade' && Array.isArray(index.data.CurrentFiles));
     const eligible=index.data.CurrentFiles.filter(name=>fileTime(name)+16*minute<=at && at-fileTime(name)<5*day)
@@ -92,6 +95,7 @@ export async function intradayStocks(prior,at,read) {
     check(eligible.length);
     const name=eligible[0];
     if (!state.checked || fileTime(name)>state.checked) {
+      stage='current minute';
       const frame=await load(name);
       state.checked=fileTime(name);
       state.lastCount=frame.rows.length;
@@ -106,6 +110,7 @@ export async function intradayStocks(prior,at,read) {
     if (at-state.checked>30*minute) state.status='No recent minute available';
     state.retry=at+4*minute;
     replaying=true;
+    stage='prior session';
     // Bootstrap a separate historical replay from the prior available
     // session. Cap network and disk use per tick. Never splice in a later
     // day when older files disappear from the exchange.
@@ -124,6 +129,7 @@ export async function intradayStocks(prior,at,read) {
   } catch (error) {
     if (replaying) state.archiveStatus='Replay incomplete';
     else state.status='Capture incomplete';
+    state.failureStage=stage;
     state.failure=at;
     state.retry=at+5*minute;
   }
@@ -133,7 +139,7 @@ export async function intradayStocks(prior,at,read) {
 export function intradayReport(state) {
   if (!state) return;
   const {status,latest,checked,lastCount,archiveStatus,archiveDay}=state;
-  return {source,checkedAt:state.checkedAt,status,latest,checked,lastCount,archiveStatus,archiveDay,
+  return {source,failureStage:state.failureStage,checkedAt:state.checkedAt,status,latest,checked,lastCount,archiveStatus,archiveDay,
     securityDate:state.directory?.date,securitySource:state.directory?.id,
     research:rankingReport(state.study),archive:rankingReport(state.backfill)};
 }
