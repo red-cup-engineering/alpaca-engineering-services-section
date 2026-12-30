@@ -105,7 +105,7 @@ export function stockFrame(page,date) {
 // Match a single listing and a single fund security per symbol. Both
 // identities must survive the entire path. The first panel supplies only
 // prior prices. Later decisions can use only information already received.
-const exchanges={ XNYS:'NYSE',XASE:'NYSE American',XNGS:'Nasdaq',XNMS:'Nasdaq',XNAS:'Nasdaq',XNCM:'Nasdaq' };
+export const exchanges={ XNYS:'NYSE',XASE:'NYSE American',XNGS:'Nasdaq',XNMS:'Nasdaq',XNAS:'Nasdaq',XNCM:'Nasdaq' };
 function unique(map,key,value) {
   map.set(key,map.has(key) ? null : value);
 }

@@ -1,0 +1,124 @@
+import { digest } from '@red-cup-engineering/financial-brokerage-engine/experiment';
+import { replaySession } from '@red-cup-engineering/financial-brokerage-engine/bars';
+import { rankingReport } from '@red-cup-engineering/financial-brokerage-engine/ranking';
+import { exchanges } from './daily-stocks.mjs';
+
+export const barOrigin='https://api.stocksscores.com';
+const day=86400000, step=300000;
+const clock=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',
+  hourCycle:'h23',hour:'2-digit',minute:'2-digit'});
+const check=ok=>{if (!ok) throw Error('invalid-us-bars');};
+
+// Only use the scheduled regular-session window. An early close must
+// never be completed with zero-volume extended hours or fabricated bars.
+export function parseBars(page,symbol) {
+  const x=page.data?.['5m'];
+  check(page.data?.symbol===symbol && x && Array.isArray(x.timestamp));
+  const n=x.timestamp.length;
+  check(n>0 && n<=2000 && ['open','high','low','close','volume'].every(k=>Array.isArray(x[k]) && x[k].length===n));
+  const bars=[];
+  let last=0;
+  for(let i=0;i<n;i++) {
+    const start=x.timestamp[i]*1000;
+    check(Number.isSafeInteger(x.timestamp[i]) && start%step===0 && start>last && start<=page.at);
+    last=start;
+    if (start+step>page.at || start<page.at-7*day) continue;
+    const parts=Object.fromEntries(clock.formatToParts(start).map(p=>[p.type,p.value]));
+    const offset=Number(parts.hour)*60+Number(parts.minute)-570;
+    if (['Sat','Sun'].includes(parts.weekday) || offset<0 || offset>=390) continue;
+    const volume=x.volume[i];
+    if (volume===0 || volume===null) continue;
+    const [open,high,low,close]=['open','high','low','close'].map(k=>x[k][i]);
+    check([open,high,low,close].every(p=>Number.isFinite(p) && p>0 && p<=1e6) &&
+      low<=Math.min(open,close) && high>=Math.max(open,close) && Number.isSafeInteger(volume) && volume>0);
+    bars.push({at:start+step,slot:offset/5,open,high,low,close,volume});
+  }
+  check(bars.length);
+  return bars;
+}
+
+function universe(catalog,daily) {
+  const listings=new Map(),seen=new Set(),names=[];
+  for(const r of catalog?.rows ?? []) listings.set(r.symbol,listings.has(r.symbol)?null:r);
+  for (const [key] of daily?.study?.previous ?? []) {
+    const [,symbol,exchange]=key.split('/'),r=listings.get(symbol);
+    if (!r?.identity || r.exchange!==exchanges[exchange] || !/^[A-Z]{1,5}$/.test(symbol) || seen.has(r.cik)) continue;
+    names.push({key:r.identity+'/'+key,symbol});
+    seen.add(r.cik);
+  }
+  return names;
+}
+
+// A sweep visits each issuer once, in fund order. Freeze the universe
+// until the next trading date and never add a late name to a scored batch.
+export async function usBars(prior,at,catalog,daily,read) {
+  if (prior?.retry>at) return prior;
+  const names=universe(catalog,daily);
+  const date=daily?.date;
+  const fresh=names.length>=8 && at-Date.parse(date)<7*day && at>=Date.parse(date);
+  if (!fresh) return {...prior,status:'Waiting for matching listings',retry:at+step};
+  const s=structuredClone(prior ?? {sessions:[],sweeps:0});
+  if (s.date && date<s.date) return {...s,status:'Out-of-order session',retry:at+step};
+  if (date===s.date && s.remaining && !s.remaining.length) return {...s,retry:at+3600000};
+  if (date!==s.date || !s.remaining) {
+    s.remaining=names;
+    s.cohort=0;
+    s.protocols ??= {};
+    s.date=date;
+    s.universe=names.length;
+    s.sweeps++;
+    s.visited=s.failed=s.accepted=0;
+    s.pending=[];
+  }
+  const current=new Map(names.map(r=>[r.symbol,r.key]));
+  const batch=s.remaining.splice(0,16);
+  s.checked=at;
+  s.failed=0;
+  for(const item of batch) {
+    s.visited++;
+    if (current.get(item.symbol)!==item.key) { s.failed++; continue; }
+    try {
+      const page=await read(barOrigin+'/api/analysis/technical?symbol='+item.symbol+'&interval=5m&series=symbol&fields=ohlcv');
+      const bars=parseBars(page,item.symbol).filter(b=>new Date(b.at).toISOString().slice(0,10)===date);
+      if (!bars.length) throw Error('missing-date');
+      s.pending.push({...item,id:page.id,received:page.at,bars});
+      s.accepted++;
+    } catch { s.failed++; }
+  }
+  s.retry=at+(s.remaining.length ? 4*60000 : 3600000);
+  s.status='Collecting a cross section';
+  if (s.pending.length>=12 || (!s.remaining.length && s.pending.length>=6)) {
+    const panel=s.pending.splice(0);
+    const key=digest([date,panel.map(x=>x.key)]);
+    const end=Math.max(...panel.flatMap(x=>x.bars.map(b=>b.at)));
+    const id=digest([key,panel.map(x=>x.id)]);
+    const known=s.sessions.find(r=>r.key===key);
+    if (!known) {
+      // Each disjoint batch gets its own history. Carry the same
+      // ordinal's frozen trial into the next trading session. Never
+      // treat simultaneous groups from separate batches as new dates.
+      const cohort=++s.cohort;
+      const previous=s.protocols[cohort];
+      const study=replaySession(panel,id,previous);
+      s.protocols[cohort]=study;
+      const count=panel.reduce((n,p)=>n+p.bars.length,0);
+      const summary={id,key,cohort,date,end,count,received:Math.max(...panel.map(p=>p.received)),
+        names:panel.length,groups:study.groups-(previous?.groups ?? 0),labels:study.labels-(previous?.labels ?? 0),gaps:study.gaps-(previous?.gaps ?? 0),attempts:study.attempts};
+      s.sessions=[...s.sessions,summary].slice(-128);
+      if (!s.latest || date>s.latest.date || summary.groups>0 || !s.latest.groups) {
+        s.latest={...summary,examples:panel.slice(0,8).map(({symbol,id,bars})=>({symbol,id,count:bars.length,at:bars.at(-1).at}))};
+      }
+      s.status=summary.groups ? 'Historical session evaluated' : 'Insufficient aligned bars';
+    } else s.status='Already evaluated';
+  }
+  if (!s.remaining.length) s.status='Sweep complete';
+  if (s.failed===batch.length) s.status='No usable responses in last batch';
+  return s;
+}
+
+export function usReport(s) {
+  if (!s) return;
+  const {latest,checked,date,universe,visited,accepted,failed,retry,status,sessions=[]}=s;
+  return {source:'StocksScores · US listings · USD · five-minute OHLCV',status,date,checked,universe,
+    visited,accepted,failed,retry,latest,buffered:s.pending?.length ?? 0,sessions:sessions.length,research:rankingReport(s.protocols?.[latest?.cohort])};
+}
