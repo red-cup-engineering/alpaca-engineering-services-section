@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { equityStudy as adapter } from '../src/equity-study.mjs';
+import { equityStudy as adapter } from '../../src/assist/equity-study.mjs';
 import { researchTick, researchReport, verifyResearch } from '@red-cup-engineering/financial-brokerage-engine/research';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { readBlob } from '@red-cup-engineering/financial-brokerage-engine/journal';
@@ -59,7 +59,7 @@ test('equity study collects point-in-time news, later quotes, SPY and a prospect
   assert.equal(calls, 12);
 });
 
-import { paperOrders } from '../src/paper-orders.mjs';
+import { paperOrders } from '../../src/assist/paper-orders.mjs';
 test('paper execution sends a fixed one-share FOK, looks up the client ID and blocks live credentials', async () => {
   const secret = { environment: 'paper', apiKeyId: 'fixture', apiSecret: 'fixture-secret' };
   const snapshot = { environment: 'paper', account: 'test' };

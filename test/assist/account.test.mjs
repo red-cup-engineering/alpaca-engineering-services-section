@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alpaca } from '../src/application.mjs';
+import { alpaca } from '../../src/assist/configuration.mjs';
 
 for (const environment of ['paper', 'live']) test(environment + ' verifies all read endpoints without a grant or order route', async () => {
   const secret = alpaca.parse({ environment, apiKeyId: 'example-id', apiSecret: 'example-secret' });

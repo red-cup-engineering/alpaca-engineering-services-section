@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alpacaMarkets } from '../src/markets.mjs';
-import { archivedStocks, issuerPanel, dailyStocks, sessions, stockFrame } from '../src/daily-stocks.mjs';
+import { alpacaMarkets } from '../../src/assist/markets.mjs';
+import { archivedStocks, issuerPanel, dailyStocks, sessions, stockFrame } from '../../src/assist/daily-stocks.mjs';
 
 const day=86400000;
 const dates=Array.from({ length:64 },(_,i)=>new Date(Date.UTC(2026,0,i+1)).toISOString().slice(0,10));
@@ -52,20 +52,20 @@ test('issuer research joins one timely SEC listing per security and skips backfi
   assert.equal(issuerPanel(null,{...feed,latest:'later'},{rows},at),null);
   const delayed={...feed,latest:'2026-03-06',blocked:'2026-03-06',cursor:date,
     status:'Holdings unavailable for 2026-03-06'};
-  const seed=issuerPanel(null,delayed,{rows},at,true);
+  const seed=issuerPanel(null,delayed,{rows},at);
   assert.equal(seed.baseline,true);
   assert.equal(seed.study.pending,null);
   assert.equal(seed.study.labels,0);
-  assert.equal(issuerPanel(seed,delayed,{rows},at+200,true),seed);
-  assert.equal(issuerPanel(null,delayed,{rows},at+5*day,true),null);
+  assert.equal(issuerPanel(seed,delayed,{rows},at+200),seed);
+  assert.equal(issuerPanel(null,delayed,{rows},at+5*day),null);
   const next=new Date(at+day).toISOString().slice(0,10);
   const later=issuerPanel(panel,{...feed,sessions:66,date:next,latest:next},{rows},at+day);
   assert.equal(later.study.observations,2);
   assert.equal(later.study.pending,null);
   assert.equal(later.study.labels,0);
 });
-test('old catalogs and a scheduled future poll cannot suppress the first fresh observation',async()=>{
-  const feed={ next:at+4*3600000,date:dates.at(-1),latest:dates.at(-1),sessions:64,received:at,
+test('old catalogs require refresh and a failed calendar read schedules a retry',async()=>{
+  const feed={ next:at,date:dates.at(-1),latest:dates.at(-1),sessions:64,received:at,
     study:{ previous:[['figi/A/XNYS',1000]] } };
   const catalog={margins:{},rows:[{symbol:'A',cik:123,filing:'f',forecast:0.01,exchange:'NYSE'}]};
   assert.equal(alpacaMarkets.needsDiscovery(catalog),true);
@@ -73,9 +73,9 @@ test('old catalogs and a scheduled future poll cannot suppress the first fresh o
   Object.assign(catalog.rows[0],{identity:'cik123',observedAt:at});
   assert.equal(alpacaMarkets.needsDiscovery(catalog),false);
   assert.equal(issuerPanel(null,feed,catalog,at).matched,1);
-  const failed=await dailyStocks(feed,at,async()=>{throw Error('offline')},3);
+  const failed=await dailyStocks(feed,at,async()=>{throw Error('offline')});
   assert.equal(failed.status,'Calendar unavailable');
-  assert.equal(await dailyStocks(failed,at+1,async()=>assert.fail(),3),failed);
+  assert.equal(await dailyStocks(failed,at+1,async()=>assert.fail()),failed);
 });
 
 test('replay uses sealed calendar dates and refuses the wrong last receipt',()=>{

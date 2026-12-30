@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alpacaMarkets, comparable, panelModel } from '../src/markets.mjs';
+import { alpacaMarkets, comparable, panelModel } from '../../src/assist/markets.mjs';
 
 test('margins require comparable calendar periods and a consistent sales definition', () => {
   const current = { end: Date.UTC(2026,5,30), days: 91, op: 4000000, sales: 20000000, tag: 'Revenues' };
@@ -31,7 +31,7 @@ test('deployment feed is optional, stocks and public crypto never share portfoli
     return { at, data: { quotes: Object.fromEntries(u.searchParams.get('symbols').split(',').map(symbol =>
       [symbol, { bp: 100, ap: 101, bs: 200, as: 200, t:new Date(at).toISOString() }])) } };
   };
-  const task = { read, at, catalog: { at, rows: ['ONE','TWO','THREE'].map((symbol,i) =>
+  const task = { read, at, catalog: { at, periods:['2026Q3'], rows: ['ONE','TWO','THREE'].map((symbol,i) =>
     ({symbol,cik:i+1, forecast:0.1,exchange:'NYSE'})) } };
   const publicOnly = await alpacaMarkets.sample({...task,feeds:{}});
   assert.equal(publicOnly.stocks,null);
@@ -44,7 +44,7 @@ test('deployment feed is optional, stocks and public crypto never share portfoli
   assert.equal(stockReads,1);
 });
 
-import { advanceMargins, marginReport } from '../src/margin-search.mjs';
+import { advanceMargins, marginReport } from '../../src/assist/margin-search.mjs';
 test('prospective issuer predictions stay frozen across revisions, score once and spawn a successor', () => {
   const rows = Array.from({ length:150 },(_,cik) => ({ cik,tag:'Revenues',periodEnd:10000 }));
   const pairs = new Map(rows.map(({cik}) => [cik,{ x:[1,cik/200,(cik%11)/13,0.1],delta:0.1 }]));
@@ -68,7 +68,7 @@ test('prospective issuer predictions stay frozen across revisions, score once an
   assert.equal(skipped.history[0].outcome,'inconclusive');
 });
 
-import { freezeIssuers,scoreIssuers,issuerReturns } from '../src/issuer-returns.mjs';
+import { freezeIssuers,scoreIssuers,issuerReturns } from '../../src/assist/issuer-returns.mjs';
 test('post-publication returns use adjusted sessions and retain missing or delisted names', async () => {
   const at = Date.parse('2026-06-01T20:00Z');
   const catalog = { rows:['A','B','C'].map((symbol,i) => ({ symbol,identity:'s'+i,observedAt:at,
@@ -90,7 +90,7 @@ test('post-publication returns use adjusted sessions and retain missing or delis
   assert.throws(() => scoreIssuers(cohort,catalog,bars,later),/invalid/);
 });
 
-import { compare, marks, settlementPrices } from '../src/settlement-prices.mjs';
+import { compare, marks, settlementPrices } from '../../src/assist/settlement-prices.mjs';
 test('delayed prices match by CUSIP and symbol, preserving missing results in both bounds', async () => {
   const file = rows => ['SETTLEMENT DATE|CUSIP|SYMBOL|QUANTITY (FAILS)|DESCRIPTION|PRICE',
     ...rows,'Trailer record count '+rows.length,'Trailer total quantity of shares '+rows.length].join('\n');
@@ -111,7 +111,7 @@ test('delayed prices match by CUSIP and symbol, preserving missing results in bo
   assert.deepEqual(outage.history,[score]);
 });
 
-import { accountFeed } from '../src/account-feed.mjs';
+import { accountFeed } from '../../src/assist/account-feed.mjs';
 import { accountPanel } from '@red-cup-engineering/financial-brokerage-engine/account-panel';
 import { openSecret,sealSecret } from '@red-cup-engineering/cryptographic-computer-data-engineering-services-section/seal';
 import { randomBytes } from 'node:crypto';
@@ -158,7 +158,7 @@ test('private IEX panel collects while signed out, replays, isolates owners and 
   assert.equal(panel('a').verify(),3);
 });
 
-import { transactions,filingQueue,scoreFilings,insiderFilings } from '../src/insider-filings.mjs';
+import { transactions,filingQueue,scoreFilings,insiderFilings } from '../../src/assist/insider-filings.mjs';
 test('Form 4 captures one issuer once, checks the disclosed price and never joins a reassigned listing',async()=>{
   const at = Date.parse('2026-12-29T15:00Z');
   const row = { cik:1014739,symbol:'OPCH',tag:'Revenues',periodEnd:Date.UTC(2026,8,30),

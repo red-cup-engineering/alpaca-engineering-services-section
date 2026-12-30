@@ -1,8 +1,8 @@
-import disclosureStudy from '../research/quarterly-marks.json' with { type: 'json' };
+import disclosureStudy from './research/quarterly-marks.json' with { type: 'json' };
 import { accountFeed } from './account-feed.mjs';
 import { paperOrders } from './paper-orders.mjs';
 import { equityStudy } from './equity-study.mjs';
-import { createFinancialAssist } from '@red-cup-engineering/assist/web/financial';
+import { alpacaMarkets } from './markets.mjs';
 import { observeConnectedAlpaca, alpacaReadScopes } from '@red-cup-engineering/alpaca-engine/principal-account-read';
 
 const amount = value => {
@@ -23,6 +23,18 @@ function remaining(order) {
 }
 
 export const alpaca = {
+  dataAccess({ ALPACA_DATA_KEY_ID:key, ALPACA_DATA_SECRET_KEY:secret }) {
+    return { feeds:{ equities:Boolean(key && secret) }, headers(url) {
+      if (url.origin!=='https://data.alpaca.markets' || !url.pathname.startsWith('/v2/stocks/')) return;
+      if (!key || !secret) throw Error('missing-deployment-feed');
+      return { 'APCA-API-KEY-ID':key, 'APCA-API-SECRET-KEY':secret };
+    } };
+  },
+  market: alpacaMarkets, stream: 'stocks', discoveryMaxAge: 36 * 3600000,
+  accountKey: () => null,
+  studyLabel: 'Intraday equities', portfolioLabel: 'equities',
+  orderNotice: 'A failed exit can leave a paper position open. The broker loss check excludes unreported fees.',
+  coverage: { listed:'Listed issuers', comparable:'Comparable reports', eligible:'Eligible issuers' },
   id: 'alpaca', accountFeed, disclosureStudy, study: equityStudy, sandbox: paperOrders, sandboxEnvironment: 'paper', name: 'Alpaca', scopes: alpacaReadScopes,
   origins: ['https://paper-api.alpaca.markets', 'https://api.alpaca.markets'],
   help: 'https://docs.alpaca.markets/us/docs/authentication',
@@ -61,5 +73,3 @@ export const alpaca = {
     };
   },
 };
-
-export const createAlpacaAssistHostedApplication = options => createFinancialAssist({ ...options, venue: alpaca });

@@ -1,6 +1,7 @@
 import { fit, unit, digest } from '@red-cup-engineering/financial-brokerage-engine/experiment';
 import { observe, portfolioReport } from '@red-cup-engineering/financial-brokerage-engine/portfolio';
 
+import { rankingReport } from '@red-cup-engineering/financial-brokerage-engine/ranking';
 import { archivedStocks, issuerPanel, dailyStocks,stockReport,fundOrigin } from './daily-stocks.mjs';
 import { insiderFilings,filingReport } from './insider-filings.mjs';
 import { settlementPrices } from './settlement-prices.mjs';
@@ -120,7 +121,7 @@ async function discover({ at, read, catalog, research }) {
     return page;
   };
   for (const q of periods) frames.push(await frame(capture,q));
-  const groups = research ? [] : undefined;
+  const groups = [];
   const { pairs, ...model } = panelModel(frames,periods,groups);
   const rows = [];
   let comparable = 0;
@@ -138,7 +139,7 @@ async function discover({ at, read, catalog, research }) {
   rows.sort((a,b) => b.forecast - a.forecast || a.cik - b.cik);
   valid(rows.length > 0);
   const result = { at, periods, listed: listed.size, comparable, rows, model };
-  if (research) result.margins = advanceMargins({ prior:catalog?.margins, period:periods.at(-1),
+  result.margins = advanceMargins({ prior:catalog?.margins, period:periods.at(-1),
     at:received, source:research, groups, pairs, frame:frames.at(-1), rows });
   if (result.margins?.active?.eligible) {
     const predictions = new Map(result.margins.active.predictions.map(([cik,end,tag,,value]) => [cik,{ end,tag,value }]));
@@ -210,7 +211,7 @@ async function sample({ read, state, catalog, feeds, research, at, earlierSample
     return observe(state?.stocks, rows, now, hour >= 10 && hour < 14 && now - catalog.at < 36 * 3600000,
       { ...research, stream:'stocks' });
   });
-  if (feeds.equities && catalog && Number.isSafeInteger(at) && research?.version >= 4)
+  if (feeds.equities && catalog)
     result.issuers = await issuerReturns(state?.issuers,catalog,at,read);
   await collect('crypto',async () => {
     const crypto = new Map(Object.entries(lots).map(([symbol,lot]) => [symbol + '/USD',{symbol, lot}]));
@@ -218,31 +219,25 @@ async function sample({ read, state, catalog, feeds, research, at, earlierSample
     return observe(state?.crypto, quotes(response.data,crypto,true), response.at,true,
       { ...research,stream:'crypto' });
   });
-  if (research?.version >= 5) {
-    result.settlements = await settlementPrices(state?.settlements,at,read);
-    if (result.settlements.status !== 'Current release')
-      result.gaps.push({ stream:'SEC settlement prices',reason:result.settlements.status,retryAfter:result.settlements.retryAt });
-  }
-  if (catalog && research?.version >= 6) {
+  result.settlements = await settlementPrices(state?.settlements,at,read);
+  if (result.settlements.status !== 'Current release')
+    result.gaps.push({ stream:'SEC settlement prices',reason:result.settlements.status,retryAfter:result.settlements.retryAt });
+  if (catalog) {
     result.filings = await insiderFilings(state?.filings,catalog,at,read);
     if (result.filings.status === 'Daily index unavailable')
       result.gaps.push({ stream:'Form 4',reason:result.filings.status,retryAfter:result.filings.next });
   }
-  if (research?.version>=7) {
-    result.daily=await dailyStocks(state?.daily,at,read,research.version>=9 ? 3 : research.version>=8 ? 2 : 1);
-    if (research.version>=9) {
-      if (!result.daily.study.archive && earlierSamples && state?.daily?.date) {
-        const archive=archivedStocks(state.daily,earlierSamples);
-        if (archive) result.daily={...result.daily,study:{...result.daily.study,archive}};
-      }
-      const issuers=issuerPanel(state?.daily?.issuers,result.daily,catalog,at,research.version>=10);
-      if (issuers) result.daily={...result.daily,issuers};
-    }
-    if (result.daily.status!=='Awaiting next trading date')
-      result.gaps.push({ stream:'Daily US stocks',reason:result.daily.status,retryAfter:result.daily.next });
-    if (!feeds.equities) result.equityFeed=result.daily.count ?
-      'Daily US fund valuations through '+result.daily.date : 'Daily US stock data unavailable';
+  result.daily=await dailyStocks(state?.daily,at,read);
+  if (!result.daily.study.archive && earlierSamples && state?.daily?.date) {
+    const archive=archivedStocks(state.daily,earlierSamples);
+    if (archive) result.daily={...result.daily,study:{...result.daily.study,archive}};
   }
+  const issuers=issuerPanel(state?.daily?.issuers,result.daily,catalog,at);
+  if (issuers) result.daily={...result.daily,issuers};
+  if (result.daily.status!=='Awaiting next trading date')
+    result.gaps.push({ stream:'Daily US stocks',reason:result.daily.status,retryAfter:result.daily.next });
+  if (!feeds.equities) result.equityFeed=result.daily.count ?
+    'Daily US fund valuations through '+result.daily.date : 'Daily US stock data unavailable';
   if (result.gaps.some(g => g.stream === 'stocks' && !g.symbol)) result.equityFeed = 'Deployment stock feed unavailable';
   return result;
 }
@@ -255,7 +250,7 @@ function report({ catalog, state }) {
     selection: catalog?.rows.filter(r => r.forecast > 0 && /^[A-Z]{1,5}$/u.test(r.symbol))
       .sort((a,b) => b.sales - a.sales || a.cik - b.cik).slice(0,32)
       .map(({ symbol, cik, forecast, filing, identity, observedAt }) => ({ symbol, cik, forecast, filing, identity, observedAt })),
-    stockStudy:stockReport(state?.daily),
+    stockStudy:stockReport(state?.daily), ranking:rankingReport(state?.daily?.study),
     settlements:state?.settlements,filings:filingReport(state?.filings),
     returns:state?.issuers && { start:state.issuers.cohort?.at, count:state.issuers.cohort?.names.length,
       last:state.issuers.last,retryAt:state.issuers.retryAt },

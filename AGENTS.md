@@ -1,6 +1,6 @@
-# Alpaca ASSIST
+# Alpaca configuration for ASSIST
 
-Apply this guide to [Alpaca ASSIST](apps/alpaca-assist/README.md) and the
+Apply this guide to the [Alpaca configuration for ASSIST](src/assist/README.md) and the
 research, data and brokerage services that supply it.
 
 Use the [shared engineering guide](https://github.com/red-cup-engineering/computer-systems-engineering-services-section/blob/main/AGENTS.md)
@@ -23,14 +23,14 @@ display name that can change or be reused.
 
 ## Organize the work
 
-- `apps/alpaca-assist/src/application.mjs` composes the application with
-  ASSIST. The application supplies venue terminology, controls and studies.
+- `src/assist/configuration.mjs` supplies Alpaca terminology, controls
+  and studies to ASSIST.
 - `markets.mjs` and `margin-search.mjs` in that directory own the shared
   market and issuer studies. `equity-study.mjs` and `issuer-filings.mjs`
   supply the separate account experiment. Document the population and
   access rights for every data set crossing between studies.
 - `apps/alpaca-engine/` supplies account and venue capabilities.
-  `apps/alpaca-assist/src/paper-orders.mjs` adapts the paper experiment.
+  `src/assist/paper-orders.mjs` adapts the paper experiment.
   Keep authentication, venue transport and order identity with their
   respective owners. Express common accounting in the brokerage engine.
 

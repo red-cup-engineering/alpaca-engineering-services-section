@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decimal, evaluate, holdings, score, select } from '../research/quarterly-marks.mjs';
+import { decimal, evaluate, holdings, score, select } from '../../src/assist/research/quarterly-marks.mjs';
 
 const marks = entries => new Map(entries.map(([k,v]) => [k,decimal(String(v))]));
 test('missing and extreme marks remain in the denominator and the hurdle is strict', () => {

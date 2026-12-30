@@ -7,7 +7,7 @@ ordinary directories under `services/`; there are no nested source repositories.
 | Location | Responsibility |
 | --- | --- |
 | `apps/alpaca-engine/` | Account observation, portfolio mandates, custody-bound order execution, MCP, CLI, and the systemd unit |
-| `apps/alpaca-assist/` | Shared financial ASSIST with verified per-person Trading API connections |
+| `src/assist/` | Alpaca configuration for ASSIST, including research sources and account operations |
 | `src/` | Brokerage service composition and metered research products |
 | `scripts/` | Market data, feature formation, simulation, research assays, and settlement |
 | `services/` | Research measurement, synthesis, evidence, and contract providers |
@@ -25,14 +25,12 @@ select their source directories directly. Published packages use the same
 source and package exports. Changes to a provider, its consumer, and its tests
 belong in one ordinary commit here.
 
-Alpaca ASSIST uses the shared financial ASSIST host for login, verified key
-entry, automatic checks and account controls. The engine supplies the Trading
-API transport and read adapter. It accepts the paper or live key pair entered
-by the customer and limits this application to account reads. The execution
-engine has its own authority and custody.
+ASSIST handles login, key entry, monitoring and account controls. The
+Alpaca configuration reads the connected paper or live account. Separate
+permission can enable paper orders through `src/assist/paper-orders.mjs`.
+ASSIST cannot place live orders.
 
-Actual orders pass through `alpaca-engine` and its custody, execution and venue
-modules in `apps/alpaca-engine/src/venue`. Current private contract, grant, and intent
+The independent execution engine uses `apps/alpaca-engine/src/venue`. Current private contract, grant, and intent
 records select the account and paper or live venue. Credentials in a process
 environment do not select an execution mode. Stable client order IDs preserve
 retry identity; uncertain effects remain pending until reconciled.

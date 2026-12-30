@@ -1,8 +1,8 @@
-# Alpaca ASSIST
+# Alpaca configuration for ASSIST
 
 See the [engineering guide](../../AGENTS.md) for product design, terminology and code ownership.
 
-Run `PORT=8102 scripts/financial-assist alpaca` from the computer systems
+Run `PORT=8102 scripts/financial-assist web alpaca` from the computer systems
 section using Node 24. Preserve the incoming Host header on HTTPS for
 `alpaca.assist.561.group`. Register `https://alpaca.assist.561.group/oauth/google/callback`.
 See the shared financial ASSIST runbook for login, storage and recovery.
