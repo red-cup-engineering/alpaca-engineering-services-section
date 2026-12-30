@@ -13,11 +13,11 @@ const deviation = (values) => {
   return Math.sqrt(values.reduce((sum, value) => sum + (value - center) ** 2, 0) / Math.max(1, values.length - 1));
 };
 
-function solve(matrix, vector) {
+function solve(matrix, vector, pivotRows) {
   const size = vector.length, augmented = matrix.map((row, index) => [...row, vector[index]]);
   for (let column = 0; column < size; column += 1) {
     let pivot = column;
-    for (let row = column + 1; row < size; row += 1) if (Math.abs(augmented[row][column]) > Math.abs(augmented[pivot][column])) pivot = row;
+    if (pivotRows) for (let row = column + 1; row < size; row += 1) if (Math.abs(augmented[row][column]) > Math.abs(augmented[pivot][column])) pivot = row;
     [augmented[column], augmented[pivot]] = [augmented[pivot], augmented[column]];
     const divisor = augmented[column][column];
     if (Math.abs(divisor) < 1e-12) throw new RangeError("singular-training-matrix");
@@ -28,6 +28,43 @@ function solve(matrix, vector) {
     }
   }
   return augmented.map((row) => row[size]);
+}
+
+// A supplied design already includes any intercept and scaling. Penalize
+// every column. Preserve the order of additions and elimination so journals
+// reproduce the same floating-point coefficients on replay.
+export function fitRidgeDesign({ rows, targets, lambda = 1 } = {}) {
+  const width = rows?.[0]?.length;
+  if (!Array.isArray(rows) || !Number.isSafeInteger(width) || width < 1 ||
+      !Array.isArray(targets) || targets.length !== rows.length ||
+      !Number.isFinite(lambda) || lambda <= 0) throw new TypeError("ridge-design-invalid");
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== width || row.includes(undefined) ||
+        !row.every(Number.isFinite)) throw new TypeError("ridge-design-row-invalid");
+  }
+  for (const target of targets) if (!Number.isFinite(target)) throw new TypeError("ridge-target-invalid");
+  return regress(rows, targets, lambda, true);
+}
+
+function regress(rows, targets, lambda, penalizeIntercept) {
+  const dimension = rows[0].length, vector = Array(dimension).fill(0);
+  const matrix = Array.from({ length:dimension }, (_,i) => {
+    const row = Array(dimension).fill(0);
+    if (penalizeIntercept) row[i] = lambda;
+    return row;
+  });
+  rows.forEach((row, sample) => {
+    for (let left = 0; left < dimension; left += 1) {
+      vector[left] += row[left] * targets[sample];
+      for (let right = 0; right < dimension; right += 1) matrix[left][right] += row[left] * row[right];
+    }
+  });
+  if (!penalizeIntercept) for (let i = 1; i < dimension; i++) matrix[i][i] += lambda;
+  if (!vector.every(Number.isFinite) || matrix.some(row => !row.every(Number.isFinite)))
+    throw new RangeError("ridge-nonfinite-moment");
+  const coefficients = solve(matrix, vector, !penalizeIntercept);
+  if (!coefficients.every(Number.isFinite)) throw new RangeError("ridge-nonfinite-coefficient");
+  return Object.freeze(coefficients);
 }
 
 export function fitDeterministicRidge({ samples, lambda = 1 } = {}) {
@@ -45,19 +82,7 @@ export function fitDeterministicRidge({ samples, lambda = 1 } = {}) {
     throw new RangeError("ridge-nonfinite-moment");
   }
   const rows = samples.map(({ features }) => [1, ...features.map((value, column) => (Number(value) - centers[column]) / scales[column])]);
-  const dimension = width + 1, matrix = Array.from({ length: dimension }, () => Array(dimension).fill(0)), vector = Array(dimension).fill(0);
-  rows.forEach((row, sample) => {
-    for (let left = 0; left < dimension; left += 1) {
-      vector[left] += row[left] * Number(samples[sample].target);
-      for (let right = 0; right < dimension; right += 1) matrix[left][right] += row[left] * row[right];
-    }
-  });
-  for (let index = 1; index < dimension; index += 1) matrix[index][index] += Number(lambda);
-  if (!vector.every(Number.isFinite) || matrix.some(row => !row.every(Number.isFinite))) {
-    throw new RangeError("ridge-nonfinite-moment");
-  }
-  const coefficients = solve(matrix, vector);
-  if (!coefficients.every(Number.isFinite)) throw new RangeError("ridge-nonfinite-coefficient");
+  const coefficients = regress(rows, samples.map(s => Number(s.target)), Number(lambda), false);
   return Object.freeze({ type: "DeterministicRidgeModel", version: 1, width, lambda: Number(lambda), centers: Object.freeze(centers), scales: Object.freeze(scales), coefficients: Object.freeze(coefficients), effect: "model-only" });
 }
 
