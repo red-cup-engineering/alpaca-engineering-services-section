@@ -235,7 +235,7 @@ async function sample({ read, state, catalog, feeds, research, at, earlierSample
         const archive=archivedStocks(state.daily,earlierSamples);
         if (archive) result.daily={...result.daily,study:{...result.daily.study,archive}};
       }
-      const issuers=issuerPanel(state?.daily?.issuers,result.daily,catalog,at);
+      const issuers=issuerPanel(state?.daily?.issuers,result.daily,catalog,at,research.version>=10);
       if (issuers) result.daily={...result.daily,issuers};
     }
     if (result.daily.status!=='Awaiting next trading date')

@@ -50,6 +50,14 @@ test('issuer research joins one timely SEC listing per security and skips backfi
   assert.deepEqual(panel.study.previous,[['cik1/figi0/A/XNYS',1000]]);
   assert.equal(issuerPanel(panel,feed,{rows},at+day),panel);
   assert.equal(issuerPanel(null,{...feed,latest:'later'},{rows},at),null);
+  const delayed={...feed,latest:'2026-03-06',blocked:'2026-03-06',cursor:date,
+    status:'Holdings unavailable for 2026-03-06'};
+  const seed=issuerPanel(null,delayed,{rows},at,true);
+  assert.equal(seed.baseline,true);
+  assert.equal(seed.study.pending,null);
+  assert.equal(seed.study.labels,0);
+  assert.equal(issuerPanel(seed,delayed,{rows},at+200,true),seed);
+  assert.equal(issuerPanel(null,delayed,{rows},at+5*day,true),null);
   const next=new Date(at+day).toISOString().slice(0,10);
   const later=issuerPanel(panel,{...feed,sessions:66,date:next,latest:next},{rows},at+day);
   assert.equal(later.study.observations,2);

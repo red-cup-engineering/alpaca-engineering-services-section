@@ -109,11 +109,13 @@ const exchanges={ XNYS:'NYSE',XASE:'NYSE American',XNGS:'Nasdaq',XNMS:'Nasdaq',X
 function unique(map,key,value) {
   map.set(key,map.has(key) ? null : value);
 }
-export function issuerPanel(previous,feed,catalog,now) {
+export function issuerPanel(previous,feed,catalog,now,allowBaseline=false) {
   if (!feed.date || previous?.date===feed.date || !catalog?.rows?.length) return previous;
   const at=Date.parse(feed.date);
   const received=Math.max(now,feed.received);
-  if (received-at>4*day || feed.date!==feed.latest || feed.blocked) return previous;
+  const baseline=allowBaseline && !previous && feed.date<feed.latest && feed.blocked===feed.latest &&
+    feed.cursor===feed.date && feed.status==='Holdings unavailable for '+feed.latest;
+  if (received-at>4*day || (!baseline && (feed.date!==feed.latest || feed.blocked))) return previous;
   const listings=new Map(),marks=new Map();
   for (const r of catalog.rows) unique(listings,r.symbol,r);
   for (const [key,bid] of feed.study.previous) {
@@ -137,7 +139,7 @@ export function issuerPanel(previous,feed,catalog,now) {
   // Never assign today's filings to a sequence of backfilled sessions.
   const gap=Boolean(previous && previous.sessions+1!==feed.sessions);
   rankFrame(study,{ at,received,id,rows,gap },3);
-  return { date:feed.date,sessions:feed.sessions,id,received,matched:rows.length,study };
+  return { date:feed.date,sessions:feed.sessions,id,received,matched:rows.length,...(baseline && {baseline:true}),study };
 }
 
 // Compare the new policy once against sealed public prices. Calendar
@@ -228,7 +230,7 @@ export function stockReport(data) {
   if (!data) return;
   const { study,issuers,...feed }=data;
   return { ...feed,source:'Schwab US Broad Market ETF · published holdings',
-    ...(issuers && { issuerStudy:{ date:issuers.date,matched:issuers.matched,received:issuers.received,
+    ...(issuers && { issuerStudy:{ ...(issuers.baseline && {baseline:true}),date:issuers.date,matched:issuers.matched,received:issuers.received,
       id:issuers.id,research:rankingReport(issuers.study) } }),
     research:rankingReport(study) };
 }
