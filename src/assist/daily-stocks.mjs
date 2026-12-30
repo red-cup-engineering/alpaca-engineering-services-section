@@ -83,20 +83,20 @@ export function stockFrame(page,date) {
       cash={ amount:sign*amount,weight:sign*weight };
     } else if (country==='US' && /^X(NYS|NGS|NMS|NAS|ASE|NCM)$/u.test(exchange) &&
         /^[A-Z][A-Z.]{0,5}$/u.test(symbol) && /^BBG[A-Z0-9]{9}$/u.test(figi) && weight>0n) {
-      securities.push({ key:[figi,symbol,exchange].join('/'),symbol,quantity:decimal(quantity),weight });
+      securities.push({ key:[figi,symbol,exchange].join('/'),symbol,quantity:decimal(quantity),weight,sector:row[11] });
     }
   }
   check(cash && cash.weight>1000n && total>99n*scale && total<101n*scale);
   const rows=[],seen=new Set();
   let aligned=0;
-  for (const {key,symbol,quantity,weight} of securities) {
+  for (const {key,symbol,quantity,weight,sector} of securities) {
     check(quantity>0n && !seen.has(key));
     seen.add(key);
     const mark=cents(cash,quantity,weight);
     // Reject an inconsistent cash anchor even if the column shape is valid.
     if (seen.size<=250 && mark && Math.abs(100*Number(cash.amount)*Number(weight)/
         Number(cash.weight)/Number(quantity)-mark)<0.05) aligned++;
-    if (mark) rows.push({ key,symbol,bid:mark,ask:mark,fee:0,feature:Math.log(Number(weight)/Number(scale)) });
+    if (mark) rows.push({ key,symbol,sector,bid:mark,ask:mark,fee:0,feature:Math.log(Number(weight)/Number(scale)) });
   }
   check(rows.length>=1000 && aligned>=200);
   return { id:page.id,at,received:page.at,rows,omitted:securities.length-rows.length };
@@ -144,7 +144,7 @@ export function issuerPanel(previous,feed,catalog,now) {
 
 // Compare the new policy once against sealed public prices. Calendar
 // gaps break a path. Keep averages separate from the ongoing trial.
-export function archivedStocks(feed,earlierSamples) {
+export function archivedStocks(feed,earlierSamples,consume) {
   const pages=new Map();
   let dates;
   for (const {pages:batch,decode} of earlierSamples(true)) {
@@ -163,13 +163,14 @@ export function archivedStocks(feed,earlierSamples) {
     if (!stored) { gap=true; continue; }
     const {page,decode}=stored;
     const frame=stockFrame({...page,data:decode(page)},date);
+    consume?.({...frame,gap});
     rankFrame(study,{...frame,historical:true,gap});
     gap=false;
   }
   return historicalComparison(study);
 }
 
-export async function dailyStocks(previous,at,read) {
+export async function dailyStocks(previous,at,read,consume) {
   if (previous?.next>at) return previous;
   const s=structuredClone(previous ?? { study:startRanking('daily'),sessions:0,missing:[],count:0 });
   s.next=at+hour;
@@ -206,6 +207,7 @@ export async function dailyStocks(previous,at,read) {
     }
     frame.historical=!previous?.initialized || date!==s.latest || at-Date.parse(date)>4*day;
     frame.gap=Boolean(s.gap);
+    consume?.(frame);
     rankFrame(s.study,frame);
     s.cursor=date;
     s.date=date;
