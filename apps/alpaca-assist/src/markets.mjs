@@ -1,7 +1,7 @@
 import { fit, unit, digest } from '@red-cup-engineering/financial-brokerage-engine/experiment';
 import { observe, portfolioReport } from '@red-cup-engineering/financial-brokerage-engine/portfolio';
 
-import { dailyStocks,stockReport,fundOrigin } from './daily-stocks.mjs';
+import { archivedStocks, issuerPanel, dailyStocks,stockReport,fundOrigin } from './daily-stocks.mjs';
 import { insiderFilings,filingReport } from './insider-filings.mjs';
 import { settlementPrices } from './settlement-prices.mjs';
 import { issuerReturns } from './issuer-returns.mjs';
@@ -169,7 +169,7 @@ export function quotes(packet, selected, crypto) {
   }
   return out;
 }
-async function sample({ read, state, catalog, feeds, research, at }) {
+async function sample({ read, state, catalog, feeds, research, at, earlierSamples }) {
   const result = { crypto:state?.crypto ?? null, stocks:state?.stocks ?? null,
     equityFeed:'No deployment stock feed', gaps:[] };
   async function collect(stream, work) {
@@ -229,7 +229,15 @@ async function sample({ read, state, catalog, feeds, research, at }) {
       result.gaps.push({ stream:'Form 4',reason:result.filings.status,retryAfter:result.filings.next });
   }
   if (research?.version>=7) {
-    result.daily=await dailyStocks(state?.daily,at,read,research.version>=8 ? 2 : 1);
+    result.daily=await dailyStocks(state?.daily,at,read,research.version>=9 ? 3 : research.version>=8 ? 2 : 1);
+    if (research.version>=9) {
+      if (!result.daily.study.archive && earlierSamples && state?.daily?.date) {
+        const archive=archivedStocks(state.daily,earlierSamples);
+        if (archive) result.daily={...result.daily,study:{...result.daily.study,archive}};
+      }
+      const issuers=issuerPanel(state?.daily?.issuers,result.daily,catalog,at);
+      if (issuers) result.daily={...result.daily,issuers};
+    }
     if (result.daily.status!=='Awaiting next trading date')
       result.gaps.push({ stream:'Daily US stocks',reason:result.daily.status,retryAfter:result.daily.next });
     if (!feeds.equities) result.equityFeed=result.daily.count ?
@@ -256,4 +264,6 @@ function report({ catalog, state }) {
     portfolios: { crypto: portfolioReport(state?.crypto), stocks: portfolioReport(state?.stocks) } };
 }
 export const alpacaMarkets = { id: 'alpaca', origins: [sec,'https://www.sec.gov',feed,fundOrigin],
-  refresh: 86400000, needsDiscovery:catalog => !catalog.margins, discover, sample, report };
+  refresh: 86400000, needsDiscovery:catalog => !catalog.margins ||
+    !catalog.rows?.length || catalog.rows.some(r=>!r.identity || !Number.isSafeInteger(r.observedAt)),
+  discover, sample, report };

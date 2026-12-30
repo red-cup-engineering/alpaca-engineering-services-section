@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dailyStocks, sessions, stockFrame } from '../src/daily-stocks.mjs';
+import { alpacaMarkets } from '../src/markets.mjs';
+import { archivedStocks, issuerPanel, dailyStocks, sessions, stockFrame } from '../src/daily-stocks.mjs';
 
 const day=86400000;
 const dates=Array.from({ length:64 },(_,i)=>new Date(Date.UTC(2026,0,i+1)).toISOString().slice(0,10));
@@ -35,4 +36,45 @@ test('a failed download retains the last good date, and a stale calendar cannot 
   const stale=await dailyStocks(s,at+7*day,async()=>nav);
   assert.equal(stale.status,'Stale trading calendar');
   assert.deepEqual(stale.study,s.study);
+});
+test('issuer research joins one timely SEC listing per security and skips backfill',()=>{
+  const listing={ identity:'cik1',filing:'f',exchange:'NYSE',observedAt:at-20,forecast:0.02 };
+  const rows=['A','B','C','D','E','E'].map(symbol=>({...listing,symbol}));
+  rows[1].observedAt=at+1;
+  rows[2].exchange='Nasdaq';
+  const previous=['A','B','C','D','D','E'].map((symbol,i)=>['figi'+i+'/'+symbol+'/XNYS',1000]);
+  const date=dates.at(-1);
+  const feed={date,latest:date,id:'page',received:at-10,sessions:64,study:{previous}};
+  const panel=issuerPanel(null,feed,{rows},at);
+  assert.equal(panel.matched,1);
+  assert.deepEqual(panel.study.previous,[['cik1/figi0/A/XNYS',1000]]);
+  assert.equal(issuerPanel(panel,feed,{rows},at+day),panel);
+  assert.equal(issuerPanel(null,{...feed,latest:'later'},{rows},at),null);
+  const next=new Date(at+day).toISOString().slice(0,10);
+  const later=issuerPanel(panel,{...feed,sessions:66,date:next,latest:next},{rows},at+day);
+  assert.equal(later.study.observations,2);
+  assert.equal(later.study.pending,null);
+  assert.equal(later.study.labels,0);
+});
+test('old catalogs and a scheduled future poll cannot suppress the first fresh observation',async()=>{
+  const feed={ next:at+4*3600000,date:dates.at(-1),latest:dates.at(-1),sessions:64,received:at,
+    study:{ previous:[['figi/A/XNYS',1000]] } };
+  const catalog={margins:{},rows:[{symbol:'A',cik:123,filing:'f',forecast:0.01,exchange:'NYSE'}]};
+  assert.equal(alpacaMarkets.needsDiscovery(catalog),true);
+  assert.equal(issuerPanel(null,feed,catalog,at),null);
+  Object.assign(catalog.rows[0],{identity:'cik123',observedAt:at});
+  assert.equal(alpacaMarkets.needsDiscovery(catalog),false);
+  assert.equal(issuerPanel(null,feed,catalog,at).matched,1);
+  const failed=await dailyStocks(feed,at,async()=>{throw Error('offline')},3);
+  assert.equal(failed.status,'Calendar unavailable');
+  assert.equal(await dailyStocks(failed,at+1,async()=>assert.fail(),3),failed);
+});
+
+test('replay uses sealed calendar dates and refuses the wrong last receipt',()=>{
+  const base='https://www.schwabassetmanagement.com/sites/g/files/eyrktu361/files/product_files/SCHB/SCHB_';
+  const pages=[{id:'dates',at,url:base+'NAV_History.CSV'},...dates.slice(-3).map(id=>({id,at,url:base+'FundHoldings_'+id+'.CSV'}))];
+  const earlier=function*(){ yield {pages,decode:p=>p.id==='dates'?calendar:holdings(p.id).data}; };
+  const feed={ id:dates.at(-1),date:dates.at(-1),missing:[],calendar:'dates' };
+  assert.equal(archivedStocks(feed,earlier).observations,3);
+  assert.equal(archivedStocks({...feed,id:'changed'},earlier),undefined);
 });

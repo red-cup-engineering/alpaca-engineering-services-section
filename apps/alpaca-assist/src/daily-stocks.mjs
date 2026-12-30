@@ -1,4 +1,5 @@
-import { startRanking, rankFrame, rankingReport } from '@red-cup-engineering/financial-brokerage-engine/ranking';
+import { digest } from '@red-cup-engineering/financial-brokerage-engine/experiment';
+import { historicalComparison, startRanking, rankFrame, rankingReport } from '@red-cup-engineering/financial-brokerage-engine/ranking';
 
 export const fundOrigin='https://www.schwabassetmanagement.com';
 const prefix=fundOrigin+'/sites/g/files/eyrktu361/files/product_files/SCHB/SCHB_';
@@ -101,9 +102,75 @@ export function stockFrame(page,date) {
   return { id:page.id,at,received:page.at,rows,omitted:securities.length-rows.length };
 }
 
+// Match a single listing and a single fund security per symbol. Both
+// identities must survive the entire path. The first panel supplies only
+// prior prices. Later decisions can use only information already received.
+const exchanges={ XNYS:'NYSE',XASE:'NYSE American',XNGS:'Nasdaq',XNMS:'Nasdaq',XNAS:'Nasdaq',XNCM:'Nasdaq' };
+function unique(map,key,value) {
+  map.set(key,map.has(key) ? null : value);
+}
+export function issuerPanel(previous,feed,catalog,now) {
+  if (!feed.date || previous?.date===feed.date || !catalog?.rows?.length) return previous;
+  const at=Date.parse(feed.date);
+  const received=Math.max(now,feed.received);
+  if (received-at>4*day || feed.date!==feed.latest || feed.blocked) return previous;
+  const listings=new Map(),marks=new Map();
+  for (const r of catalog.rows) unique(listings,r.symbol,r);
+  for (const [key,bid] of feed.study.previous) {
+    const [,symbol,exchange]=key.split('/');
+    unique(marks,symbol,{key,bid,exchange});
+  }
+  const rows=[],sources=[];
+  for (const [symbol,mark] of marks) {
+    const r=listings.get(symbol);
+    if (!mark || !r?.identity || !r.filing || !Number.isFinite(r.forecast) ||
+        !(r.observedAt<=received && received-r.observedAt<=48*hour) ||
+        exchanges[mark.exchange]!==r.exchange) continue;
+    const key=r.identity+'/'+mark.key;
+    rows.push({ symbol,key,ask:mark.bid,bid:mark.bid,fee:0,feature:r.forecast });
+    sources.push([key,r.filing,r.observedAt,r.forecast,r.trial ?? null]);
+  }
+  // A legacy catalog must refresh before this date can be committed.
+  if (!rows.length) return previous;
+  const id=digest([feed.id,sources]);
+  const study=previous ? structuredClone(previous.study) : startRanking('issuers');
+  // Never assign today's filings to a sequence of backfilled sessions.
+  const gap=Boolean(previous && previous.sessions+1!==feed.sessions);
+  rankFrame(study,{ at,received,id,rows,gap },3);
+  return { date:feed.date,sessions:feed.sessions,id,received,matched:rows.length,study };
+}
+
+// Compare the new policy once against sealed public prices. Calendar
+// gaps break a path. Keep averages separate from the ongoing trial.
+export function archivedStocks(feed,earlierSamples) {
+  const pages=new Map();
+  let dates;
+  for (const {pages:batch,decode} of earlierSamples(true)) {
+    for (const page of batch) {
+      if (page.failed || !page.url.startsWith(prefix)) continue;
+      if (page.id===feed.calendar) dates=sessions(decode(page),page.at);
+      const date=/FundHoldings_(\d{4}-\d\d-\d\d)\.CSV$/u.exec(page.url)?.[1];
+      if (date && date<=feed.date && !feed.missing.includes(date)) pages.set(date,{page,decode});
+    }
+  }
+  if (!dates || pages.get(feed.date)?.page.id!==feed.id) return;
+  const study=startRanking('daily');
+  let gap=false;
+  for (const date of dates.slice(-64)) {
+    const stored=pages.get(date);
+    if (!stored) { gap=true; continue; }
+    const {page,decode}=stored;
+    const frame=stockFrame({...page,data:decode(page)},date);
+    rankFrame(study,{...frame,historical:true,gap},3);
+    gap=false;
+  }
+  return historicalComparison(study);
+}
+
 export async function dailyStocks(previous,at,read,version=2) {
-  if (previous?.next>at) return previous;
+  if (previous?.next>at && (version<3 || previous.protocol===version)) return previous;
   const s=structuredClone(previous ?? { study:startRanking('daily'),sessions:0,missing:[],count:0 });
+  if (version>=3) s.protocol=version;
   s.next=at+hour;
   let dates;
   try {
@@ -153,13 +220,15 @@ export async function dailyStocks(previous,at,read,version=2) {
   }
   s.initialized=true;
   s.status='Awaiting next trading date';
-  s.next=at+4*hour;
+  s.next=at+(version>=3 ? 1 : 4)*hour;
   return s;
 }
 
 export function stockReport(data) {
   if (!data) return;
-  const { study,...feed }=data;
+  const { study,issuers,...feed }=data;
   return { ...feed,source:'Schwab US Broad Market ETF · published holdings',
+    ...(issuers && { issuerStudy:{ date:issuers.date,matched:issuers.matched,received:issuers.received,
+      id:issuers.id,research:rankingReport(issuers.study) } }),
     research:rankingReport(study) };
 }
