@@ -1,54 +1,53 @@
 # Alpaca configuration for ASSIST
 
-Apply this guide to the [Alpaca configuration for ASSIST](src/assist/README.md) and the
-research, data and brokerage services that supply it.
+Use this guide for the [Alpaca configuration for ASSIST](src/assist/README.md) and
+the services that supply its research, market data, and brokerage operations.
 
-Use the [shared engineering guide](https://github.com/red-cup-engineering/computer-systems-engineering-services-section/blob/main/AGENTS.md)
-for product goals, terminology, programming conventions and ownership.
-In a recursive checkout, use the version in the enclosing
+Read the [shared engineering guide](https://github.com/red-cup-engineering/computer-systems-engineering-services-section/blob/main/AGENTS.md).
+If you checked out the entire project, use the copy in
 `computer-systems-engineering-services-section`.
 
-## Think in portfolios
+## Compare a trade with the alternatives
 
-An investor delegates the management of a portfolio. The central question
-is how a proposed change improves that portfolio, given what the investor
-already owns, the risks they accept and what it costs to trade. Model
-keeping the current holdings and holding cash as explicit alternatives.
+Check what the customer owns, how much risk they accept, and what
+it costs to trade. Compare the proposed portfolio with keeping the
+current holdings and with holding cash.
 
-Keep four identities distinct. An issuer publishes reports. A security
-confers rights in that issuer. A listing identifies a tradable instrument
-at a particular time. An account owns positions. Preserve the identifiers
-and the effective dates of the mappings between them. A ticker is a useful
-display name that can change or be reused.
+Keep four IDs and the dates their relationships took effect. The issuer
+publishes reports. The security gives its holder rights in the issuer.
+The listing tells you what could be traded at a given time. The account
+holds the position. Use a ticker for display. A ticker can change or
+refer to a different security later.
 
-## Organize the work
+## Where to make changes
 
 - `src/assist/configuration.mjs` supplies Alpaca terminology, controls
   and studies to ASSIST.
-- `markets.mjs` and `margin-search.mjs` in that directory own the shared
-  market and issuer studies. `equity-study.mjs` and `issuer-filings.mjs`
-  supply the separate account experiment. Document the population and
-  access rights for every data set crossing between studies.
-- `apps/alpaca-engine/` supplies account and venue capabilities.
-  `src/assist/paper-orders.mjs` adapts the paper experiment.
-  Keep authentication, venue transport and order identity with their
-  respective owners. Express common accounting in the brokerage engine.
+- In that directory, `markets.mjs` and `margin-search.mjs` run the
+  shared studies. `equity-study.mjs` and `issuer-filings.mjs` support
+  the separate account experiment. When studies share data, record
+  who or what the data covers and who can read it.
+- `apps/alpaca-engine/` handles account and broker operations.
+  Use `src/assist/paper-orders.mjs` for paper orders.
+  Reuse the services that handle authentication, requests, and order
+  IDs. Put shared accounting rules in the brokerage engine.
 
-## Design a study from the outcome backward
+## Test a finding
 
-For a finding such as rising operating margins, specify separately how
-to measure the accounting change and how to test its value to investors.
-The first comparison might score next quarter's margin against persistence.
-The second needs prices available after disclosure, a tradable universe
-as of that date, an investable benchmark, an exit rule and trading costs.
-Carry both results forward with their own units and horizons.
+Suppose operating margins rose. First check whether your forecast of
+next quarter's margin beats a forecast that the margin stays the same.
+Then check whether someone could have earned money from that finding.
 
-Build time-aware joins. Track reporting period, publication, receipt and
-revision separately. Define how a study handles splits, dividends,
-delistings, missing marks, halts and market sessions. Keep asset classes
-and feed coverage explicit in results.
+Use prices available after publication and securities someone could
+trade then. Pick a benchmark they could invest in. Specify when to
+exit and include trading costs. Give each result its own units and
+time period.
 
-A useful regression case starts with a filing amendment that arrives after
-a decision. The original decision replays unchanged. The next decision
-can use the new vintage. A position held through both remains one economic
-exposure in the account ledger.
+Keep separate dates for the reporting period, publication, receipt,
+and revision. Say which assets and feeds the study covers. Explain how
+it handles splits, dividends, delistings, missing prices, trading halts,
+and market hours.
+
+Test a filing corrected after a decision. Replaying that decision must
+give the original result. The next decision can use the correction.
+Count a position held through both decisions only once in the ledger.
