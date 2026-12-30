@@ -81,6 +81,8 @@ export async function intradayStocks(prior,at,read) {
   const state=structuredClone(prior ?? {study:startRanking('intraday'),backfill:startRanking('intraday')});
   if (state.retry>at) return state;
   const load=async name=>minuteFrame(await read(files+'/api/download/'+name,'bytes'),fileTime(name),state.directory.shares);
+  let replaying=false;
+  state.checkedAt=at;
   try {
     if (!state.directory || at-state.directory.at>=day) state.directory=await directory(read);
     const index=await read(files+'/api/DGAT-pretrade');
@@ -101,7 +103,9 @@ export async function intradayStocks(prior,at,read) {
       }
     }
     state.status=state.latest?.at===state.checked+minute ? 'Observed' : 'No qualifying quotes in this minute';
-    state.retry=at+(state.lastCount ? 4 : 15)*minute;
+    if (at-state.checked>30*minute) state.status='No recent minute available';
+    state.retry=at+4*minute;
+    replaying=true;
     // Bootstrap a separate historical replay from the prior available
     // session. Cap network and disk use per tick. Never splice in a later
     // day when older files disappear from the exchange.
@@ -118,7 +122,8 @@ export async function intradayStocks(prior,at,read) {
     }
     if (state.backfill.observations>=32) state.archiveStatus='Replay complete';
   } catch (error) {
-    state.status='Capture incomplete';
+    if (replaying) state.archiveStatus='Replay incomplete';
+    else state.status='Capture incomplete';
     state.failure=at;
     state.retry=at+5*minute;
   }
@@ -128,7 +133,7 @@ export async function intradayStocks(prior,at,read) {
 export function intradayReport(state) {
   if (!state) return;
   const {status,latest,checked,lastCount,archiveStatus,archiveDay}=state;
-  return {source,status,latest,checked,lastCount,archiveStatus,archiveDay,
+  return {source,checkedAt:state.checkedAt,status,latest,checked,lastCount,archiveStatus,archiveDay,
     securityDate:state.directory?.date,securitySource:state.directory?.id,
     research:rankingReport(state.study),archive:rankingReport(state.backfill)};
 }

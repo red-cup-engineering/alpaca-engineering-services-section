@@ -27,7 +27,7 @@ export function paperOrders({ secret, snapshot, current, fetchImpl = fetch }) {
   const eligible = (symbol, rule, horizon) => /^[A-Z]{1,5}$/u.test(symbol) && symbol !== 'SPY' &&
     typeof rule === 'string' && (horizon === 'stocks' ? /^[a-f0-9]{64}$/u.test(rule) :
       rule.startsWith(symbol + ':') && /^[A-Z]+:[1-9]\d*:[a-f0-9]{64}$/u.test(rule));
-  async function preflight({ symbol, rule, quantity = 1, security, horizon }, side) {
+  async function preflight({ symbol, rule, quantity = 1, security, horizon }, side, owned) {
     guard(eligible(symbol, rule,horizon));
     const account = await request('/v2/account');
     guard(account.id === snapshot.account && account.currency === 'USD' && account.status === 'ACTIVE' &&
@@ -40,9 +40,12 @@ export function paperOrders({ secret, snapshot, current, fetchImpl = fetch }) {
     const positions = await request('/v2/positions');
     const orders = await request('/v2/orders?status=open&limit=500');
     guard(Array.isArray(orders) && !orders.length && Array.isArray(positions));
-    if (side === 'buy') guard(!positions.length);
-    else guard(positions.length === 1 && positions[0].symbol === symbol &&
-      Number(positions[0].qty) === quantity && Number(positions[0].qty_available) === quantity);
+    const expected=owned ?? (side==='buy' ? {} : {[symbol]:quantity});
+    guard(positions.length===Object.keys(expected).length &&
+      new Set(positions.map(r=>r.symbol)).size===positions.length &&
+      positions.every(r=>Object.hasOwn(expected,r.symbol) && Number(r.qty)===expected[r.symbol] &&
+        Number(r.qty_available)===expected[r.symbol]) &&
+      (side==='buy' ? !Object.hasOwn(expected,symbol) : expected[symbol]===quantity));
     const { quotes } = await request('/v2/stocks/quotes/latest?symbols=' + symbol + '&feed=iex');
     const q = book(symbol, quotes[symbol]);
     guard(q.ask > q.bid && q.bid > 0 && q.bidSize >= quantity && q.askSize >= quantity);
