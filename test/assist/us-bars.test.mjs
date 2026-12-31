@@ -33,6 +33,7 @@ test('failed sources do not abort a sweep or re-enter an earlier panel on restar
   const daily={date,study:{previous:names.map(s=>['FIGI/'+s+'/XNGS',1000])}};
   const calls=[];
   async function read(url) {
+    if(new URL(url).hostname==='query1.finance.yahoo.com') throw Error('also unavailable');
     const symbol=new URL(url).searchParams.get('symbol');
     if(calls.includes(symbol)) return page(symbol);
     calls.push(symbol);

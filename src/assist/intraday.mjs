@@ -93,10 +93,17 @@ export async function intradayStocks(prior,at,read) {
     const eligible=index.data.CurrentFiles.filter(name=>fileTime(name)+16*minute<=at && at-fileTime(name)<5*day)
       .sort().reverse();
     check(eligible.length);
-    const name=eligible[0];
+    let name=eligible[0];
+    delete state.unavailable;
     if (!state.checked || fileTime(name)>state.checked) {
       stage='current minute';
-      const frame=await load(name);
+      let frame;
+      for(const candidate of eligible.slice(0,4)) {
+        if(state.checked && fileTime(candidate)<=state.checked) break;
+        try {frame=await load(candidate);name=candidate;break;}
+        catch {(state.unavailable??=[]).push(candidate);}
+      }
+      check(frame);
       state.checked=fileTime(name);
       state.lastCount=frame.rows.length;
       if (frame.rows.length) {
@@ -139,7 +146,7 @@ export async function intradayStocks(prior,at,read) {
 export function intradayReport(state) {
   if (!state) return;
   const {status,latest,checked,lastCount,archiveStatus,archiveDay}=state;
-  return {source,failureStage:state.failureStage,checkedAt:state.checkedAt,status,latest,checked,lastCount,archiveStatus,archiveDay,
+  return {source,unavailable:state.unavailable,failureStage:state.failureStage,checkedAt:state.checkedAt,status,latest,checked,lastCount,archiveStatus,archiveDay,
     securityDate:state.directory?.date,securitySource:state.directory?.id,
     research:rankingReport(state.study),archive:rankingReport(state.backfill)};
 }

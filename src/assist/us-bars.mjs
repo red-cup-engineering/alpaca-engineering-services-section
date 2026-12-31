@@ -5,41 +5,8 @@ import { exchanges } from './daily-stocks.mjs';
 
 export const barOrigin='https://api.stocksscores.com';
 const day=86400000, step=300000;
-const clock=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',
-  hourCycle:'h23',hour:'2-digit',minute:'2-digit'});
-const check=ok=>{if (!ok) throw Error('invalid-us-bars');};
-
-// Only use the scheduled regular-session window. An early close must
-// never be completed with zero-volume extended hours or fabricated bars.
-export function parseBars(page,symbol) {
-  const x=page.data?.['5m'];
-  check(page.data?.symbol===symbol && x && Array.isArray(x.timestamp));
-  const n=x.timestamp.length;
-  check(n>0 && n<=2000 && ['open','high','low','close','volume'].every(k=>Array.isArray(x[k]) && x[k].length===n));
-  const bars=[];
-  let last=0;
-  for(let i=0;i<n;i++) {
-    const start=x.timestamp[i]*1000;
-    check(Number.isSafeInteger(x.timestamp[i]) && start>last && start<=page.at);
-    // A terminal live tick is not a five-minute candle. Never round it
-    // into the grid or discard the completed session that precedes it.
-    if(i===n-1 && start%step!==0) continue;
-    check(start%step===0);
-    last=start;
-    if (start+step>page.at || start<page.at-7*day) continue;
-    const parts=Object.fromEntries(clock.formatToParts(start).map(p=>[p.type,p.value]));
-    const offset=Number(parts.hour)*60+Number(parts.minute)-570;
-    if (['Sat','Sun'].includes(parts.weekday) || offset<0 || offset>=390) continue;
-    const volume=x.volume[i];
-    if (volume===0 || volume===null) continue;
-    const [open,high,low,close]=['open','high','low','close'].map(k=>x[k][i]);
-    check([open,high,low,close].every(p=>Number.isFinite(p) && p>0 && p<=1e6) &&
-      low<=Math.min(open,close) && high>=Math.max(open,close) && Number.isSafeInteger(volume) && volume>0);
-    bars.push({at:start+step,slot:offset/5,open,high,low,close,volume});
-  }
-  check(bars.length);
-  return bars;
-}
+import { chartWindow,parseBars } from '@red-cup-engineering/financial-brokerage-engine/bars';
+export { parseBars };
 
 export function barChanges({id,symbol,bars}) {
   return bars.slice(1).flatMap((r,i)=>r.slot===bars[i].slot+1 && r.at===bars[i].at+step ?
@@ -84,11 +51,11 @@ export function matchedListings(catalog,daily) {
 async function readWindow(read,symbol) {
   if(!/^[A-Z]{1,5}$/u.test(symbol)) throw Error('invalid-symbol');
   const page=await read(barOrigin+'/api/analysis/technical?symbol='+symbol+'&interval=5m&series=symbol&fields=ohlcv');
-  return {id:page.id,received:page.at,bars:parseBars(page,symbol)};
+  return {provider:'StocksScores',id:page.id,received:page.at,bars:parseBars(page,symbol)};
 }
 
-export async function readBars(read,symbol,date) {
-  const window=await readWindow(read,symbol);
+export async function readBars(read,symbol,date,alternate=false) {
+  const window=await (alternate?chartWindow:readWindow)(read,symbol);
   const bars=window.bars.filter(b=>new Date(b.at).toISOString().slice(0,10)===date);
   if(!bars.length) throw Error('missing-date');
   return {...window,bars};
@@ -98,9 +65,10 @@ export async function readBars(read,symbol,date) {
 // sweep. Never infer membership from the current holdings or rescore a
 // previously successful response. Require the start of the sweep.
 export function recoverSweep(prior,earlierSamples,at) {
-  if(!prior?.health || prior.health.reconciled || prior.remaining.length || prior.repair.length || !earlierSamples) return prior;
+  if(!prior?.health || prior.health.dual || prior.remaining.length || prior.repair.length || !earlierSamples) return prior;
   const s=structuredClone(prior);
-  s.health.reconciled=at;
+  s.health.dual=at;
+  s.health.reconciled??=at;
   const candidates=new Map(),seen=new Set();
   let start=false,original;
   for(const sample of [...earlierSamples()].reverse()) {
@@ -111,15 +79,16 @@ export function recoverSweep(prior,earlierSamples,at) {
       if(!page.url.startsWith(barOrigin+'/api/analysis/technical?')) continue;
       const symbol=new URL(page.url).searchParams.get('symbol');
       if(!page.failed) seen.add(symbol);
-      else if(!snapshot.health) candidates.set(symbol,sample.id);
+      else candidates.set(symbol,sample.id);
     }
   }
   if(!start || !original?.remaining) return s;
   const unavailable=original.remaining.filter(r=>candidates.has(r.symbol)&&!seen.has(r.symbol));
-  const missing=s.visited-s.accepted-s.health.exhausted;
+  const missing=s.visited-s.accepted;
   if(unavailable.length>missing) return s;
   s.repair=unavailable.map(item=>({...item,attempt:1,failedSample:candidates.get(item.symbol)}));
   s.health.restored=s.repair.length;
+  s.health.exhausted=Math.max(0,s.health.exhausted-s.repair.length);
   if(s.repair.length) s.retry=at;
   return s;
 }
@@ -140,7 +109,7 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
   if (date===s.date && s.remaining && !s.remaining.length && !s.repair?.length) return {...s,failed:0,retry:at+3600000};
   if (date!==s.date || !s.remaining) {
     s.repair=[];
-    s.health={reconciled:at,recovered:0,exhausted:0,compared:0,divergent:0,last:[]};
+    s.health={dual:at,reconciled:at,recovered:0,exhausted:0,compared:0,divergent:0,last:[]};
     s.remaining=names;
     s.membership=daily.date;
     s.universeSource=daily.id;
@@ -177,7 +146,14 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
     if(!item.attempt) s.visited++;
     if (current.get(item.symbol)!==item.key) { s.failed++; continue; }
     try {
-      const sheet=await readBars(read,item.symbol,date);
+      // After a missed read, try an independent transport. A failed alternate
+      // never overrides a closing discrepancy or changes the original key.
+      let sheet;
+      if(item.attempt || failures>=2) {
+        try {sheet=await readBars(read,item.symbol,date,true);}
+        catch {h.alternateMisses=(h.alternateMisses??0)+1;}
+      }
+      sheet??=await readBars(read,item.symbol,date);
       failures=0;
       const close=sheet.bars.at(-1),mark=closing.get(item.key.slice(item.key.indexOf('/')+1));
       if(close.slot===77 && mark>0) {
@@ -187,6 +163,7 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
         if(Math.abs(gap)>300) {h.divergent++;throw Error('closing disagreement');}
       }
       if(item.attempt) h.recovered++;
+      if(sheet.provider==='Yahoo Finance') h.secondary=(h.secondary??0)+1;
       observe?.({...sheet,symbol:item.symbol});
       s.pending.push({...item,...sheet});
       s.accepted++;
@@ -235,6 +212,6 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
 export function usReport(s) {
   if (!s) return;
   const {latest,checked,date,universe,visited,accepted,failed,retry,status,sessions=[]}=s;
-  return {source:'StocksScores · US listings · USD · five-minute OHLCV',status,date,checked,universe,membership:s.membership,exclusions:s.exclusions,
+  return {source:'StocksScores and Yahoo Finance · US listings · USD · five-minute OHLCV',status,date,checked,universe,membership:s.membership,exclusions:s.exclusions,
     health:s.health,queued:s.repair?.length,visited,accepted,failed,retry,latest,buffered:s.pending?.length ?? 0,sessions:sessions.length,research:rankingReport(s.protocols?.[latest?.cohort])};
 }
