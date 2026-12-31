@@ -179,6 +179,7 @@ export async function dailyStocks(previous,at,read,consume) {
     const nav=await read(prefix+'NAV_History.CSV','bytes');
     dates=sessions(nav.data,nav.at);
     s.calendar=nav.id;
+    s.sessionDates=dates.slice(-10);
     s.latest=dates.at(-1);
     if (at-Date.parse(s.latest)>5*day || (s.date && s.latest<s.date))
       return { ...s,status:'Stale trading calendar' };
@@ -213,6 +214,7 @@ export async function dailyStocks(previous,at,read,consume) {
     s.date=date;
     s.id=frame.id;
     s.received=frame.received;
+    s.sectors=frame.rows.map(r=>[r.key,r.sector]);
     s.count=frame.rows.length;
     s.omitted=frame.omitted;
     s.examples=frame.rows.slice(0,6).map(({symbol,bid})=>({symbol,cents:bid}));

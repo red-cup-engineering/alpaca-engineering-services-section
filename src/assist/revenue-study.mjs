@@ -80,7 +80,7 @@ function advance(s,names,daily,at) {
   Object.assign(s,{pending,prices:[...marks],date:daily.date,session:daily.sessions});
 }
 
-export async function revenueStudy(previous,catalog,daily,at,read) {
+export async function revenueStudy(previous,catalog,daily,at,read,consume) {
   const s=structuredClone(previous ?? {pending:[],completed:[],seen:{},lastFiling:{},counts:{
     Supported:0,Rejected:0,Incomplete:0,unavailable:0,excluded:0,examined:0}});
   const names=matchedListings(catalog,daily);
@@ -97,6 +97,7 @@ export async function revenueStudy(previous,catalog,daily,at,read) {
     try {
       const cik=String(item.cik).padStart(10,'0');
       const page=await read('https://data.sec.gov/api/xbrl/companyfacts/CIK'+cik+'.json');
+      consume?.({item,page});
       row=revenueQuestion(item,page);
     } catch {
       row={symbol:item.symbol,status:'Unavailable'};

@@ -49,6 +49,14 @@ export function matchedListings(catalog,daily) {
   return names;
 }
 
+export async function readBars(read,symbol,date) {
+  if(!/^[A-Z]{1,5}$/u.test(symbol)) throw Error('invalid-symbol');
+  const page=await read(barOrigin+'/api/analysis/technical?symbol='+symbol+'&interval=5m&series=symbol&fields=ohlcv');
+  const bars=parseBars(page,symbol).filter(b=>new Date(b.at).toISOString().slice(0,10)===date);
+  if(!bars.length) throw Error('missing-date');
+  return {id:page.id,received:page.at,bars};
+}
+
 // A sweep visits each issuer once, in fund order. Freeze the universe
 // until the next trading date and never add a late name to a scored batch.
 export async function usBars(prior,at,catalog,daily,read) {
@@ -78,10 +86,7 @@ export async function usBars(prior,at,catalog,daily,read) {
     s.visited++;
     if (current.get(item.symbol)!==item.key) { s.failed++; continue; }
     try {
-      const page=await read(barOrigin+'/api/analysis/technical?symbol='+item.symbol+'&interval=5m&series=symbol&fields=ohlcv');
-      const bars=parseBars(page,item.symbol).filter(b=>new Date(b.at).toISOString().slice(0,10)===date);
-      if (!bars.length) throw Error('missing-date');
-      s.pending.push({...item,id:page.id,received:page.at,bars});
+      s.pending.push({...item,...await readBars(read,item.symbol,date)});
       s.accepted++;
     } catch { s.failed++; }
   }
