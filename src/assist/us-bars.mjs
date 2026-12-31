@@ -59,7 +59,7 @@ export async function readBars(read,symbol,date) {
 
 // A sweep visits each issuer once, in fund order. Freeze the universe
 // until the next trading date and never add a late name to a scored batch.
-export async function usBars(prior,at,catalog,daily,read) {
+export async function usBars(prior,at,catalog,daily,read,observe) {
   if (prior?.retry>at) return prior;
   const names=matchedListings(catalog,daily);
   const date=daily?.date;
@@ -86,7 +86,9 @@ export async function usBars(prior,at,catalog,daily,read) {
     s.visited++;
     if (current.get(item.symbol)!==item.key) { s.failed++; continue; }
     try {
-      s.pending.push({...item,...await readBars(read,item.symbol,date)});
+      const sheet=await readBars(read,item.symbol,date);
+      observe?.(sheet);
+      s.pending.push({...item,...sheet});
       s.accepted++;
     } catch { s.failed++; }
   }

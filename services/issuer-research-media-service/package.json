@@ -8,7 +8,9 @@
     "./src/evidence-packet.mjs": "./src/evidence-packet.mjs",
     "./revenue-reconciliation": "./src/issuer-revenue-reconciliation.mjs",
     "./prepared-cohort": "./src/prepared-cohort.mjs",
-    "./issuer-concept-coherence": "./src/issuer-concept-coherence.mjs"
+    "./issuer-concept-coherence": "./src/issuer-concept-coherence.mjs",
+    "./filing-history": "./src/filing-history.mjs",
+    "./economic-drivers": "./src/economic-drivers.mjs"
   },
   "scripts": {
     "check": "node --check src/evidence-packet.mjs"
