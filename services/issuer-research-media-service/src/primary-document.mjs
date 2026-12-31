@@ -42,13 +42,16 @@ const links=[
 // An interest rate is also an input to asset prices. Only a passage
 // about the borrower's obligations can motivate a debt-service test.
 export function supportsExposure({name,quote}) {
-  if(/\b(?:(?:would|will|did|does|do|could) not (?:materially |significantly )?(?:impact|affect|increase|decrease|change)|no material (?:impact|effect|exposure)|not materially (?:affected|exposed)|immaterial impact)\b/iu.test(quote)) return false;
+  // A negated sensitivity, zero balance or immaterial effect cannot
+  // motivate a positive transmission claim, even with intervening words.
+  if(/\b(?:not|never|no|none|without|immaterial|insignificant|unaffected|negligible|insensitive|minimal)\b/iu.test(quote)) return false;
   if(name==='consumer prices') return !/inflation reduction act|inflation.adjusted|hyperinflation|food security|climate change/iu.test(quote) &&
     /cost|pricing|prices|customers|margin|demand|expenses/iu.test(quote);
   if(name==='oil prices') return /fuel|gasoline|diesel/iu.test(quote) && !/jet fuel|aviation fuel/iu.test(quote);
   if(name==='interest rates') return /\b(?:borrowing costs?|interest expense|debt service|revolving (?:credit|facilit\w+)|borrowings|variable[- ]rate debt|refinanced debt|outstanding debt|debt obligations|debt financing|debt maturities|debt instruments|debt repayments|credit facilit\w+|pay interest)\b/iu.test(quote) &&
     !/\b(?:fixed.income|investments?|receivables?|fair value|discount rate|pension|market value|incremental borrowing rate|portfolio)\b/iu.test(quote);
-  if(name==='exchange rate') return !/foreign currency translation (?:income|loss|adjustments?|gain)\s*(?:\$|\(|\d)/iu.test(quote) && /\b(?:revenue\w*|sales|selling|earnings|translat\w+|constant.currency|operations|operating income|net income|net loss)\b/iu.test(quote);
+  if(name==='exchange rate') return !/comprehensive income|translation adjustments?|pension|foreign currency translation (?:income|loss|gain)/iu.test(quote) &&
+    /\b(?:revenue\w*|sales|selling prices|operating income|operating margins?|net sales|turnover)\b/iu.test(quote);
   return true;
 }
 
