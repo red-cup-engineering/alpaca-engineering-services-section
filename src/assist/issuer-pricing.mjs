@@ -1,5 +1,5 @@
 import { factsUrl,issuerEvidence,subsequentFiling } from '@red-cup-engineering/issuer-research-media-service/economic-drivers';
-import { observeExperiment,calibrate,propose,followTopic,resumeInquiries,settle } from '@red-cup-engineering/financial-brokerage-engine/investigations';
+import { testValue,observeExperiment,calibrate,propose,followTopic,resumeInquiries,settle } from '@red-cup-engineering/financial-brokerage-engine/investigations';
 import { unit } from '@red-cup-engineering/financial-brokerage-engine/experiment';
 
 export const pricingOrigin='https://api.nasdaq.com';
@@ -70,9 +70,23 @@ export function repricing(daily,frames,item) {
     sessions:earlier?5:0,source:daily.id};
 }
 
-export async function stockInvestigations(previous,pages,daily,frames,catalog,at,read,archive) {
+export async function checkedQuote(q,catalog,read,chart) {
+  if(!catalog.rows.some(r=>r.symbol===q.asset && r.cik===q.cik && r.identity===q.market.identity))
+    return {reason:'Listing changed'};
+  const page=await read(pricingOrigin+'/api/quote/'+q.asset+'/chart?assetclass=stocks');
+  const price=chart(page,q.asset).at(-1);
+  const mark=await getQuote(read,q.asset,q.market.rule);
+  if(!mark?.quoted || mark.at<page.at || mark.at-price.at>3*60000 || mark.at-page.at>30000)
+    return {reason:'No fresh two-sided market',at:mark?.at};
+  if(Math.abs(2*price.price*unit/(mark.bid+mark.ask)-1)>0.015)
+    return {reason:'Chart and market disagree',at:mark.at};
+  return {...mark,check:page.id};
+}
+
+export async function stockInvestigations(previous,pages,daily,frames,catalog,at,read,archive,chart) {
   const s=resumeInquiries(previous,at);
   await followTopic(s,at,read,archive);
+  if(chart) await testValue(s,at,q=>checkedQuote(q,catalog,read,chart),regularWindow(at));
   for(const q of s.pending.filter(q=>q.screen && q.external && !q.external.exit &&
     (!q.external.execution || q.external.execution.entered)).sort((a,b)=>Number(!a.external.plan)-Number(!b.external.plan)||
       (a.marketCheck??0)-(b.marketCheck??0)).slice(0,3)) {

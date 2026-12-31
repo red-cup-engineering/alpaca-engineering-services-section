@@ -1,5 +1,5 @@
 import {inquiryReport,indexOrigin,catalogOrigin,labor,philadelphia,observeLiquidity} from '@red-cup-engineering/financial-brokerage-engine/investigations';
-import { currentStocks } from './current-stocks.mjs';
+import { currentStocks, minutePrices, volumeOrigin, stockReportWithVolume } from './current-stocks.mjs';
 import {stockInvestigations,pricingOrigin} from './issuer-pricing.mjs';
 import { issuerDrivers } from './issuer-drivers.mjs';
 import { researchReport } from '@red-cup-engineering/financial-brokerage-engine/source-research';
@@ -252,7 +252,7 @@ async function sample({ read, state, catalog, feeds, research, at, earlierSample
     const pages=[];
     result.revenue=await revenueStudy(state?.revenue,catalog,result.daily,at,read,row=>pages.push(row));
     result.discovery=await issuerDrivers(state?.discovery,pages,result.rates.frames,catalog,result.daily,at,read);
-    result.investigations=await stockInvestigations(state?.investigations,pages,result.daily,result.rates.frames,catalog,at,read,archive);
+    result.investigations=await stockInvestigations(state?.investigations,pages,result.daily,result.rates.frames,catalog,at,read,archive,minutePrices);
     if(!result.investigations.seeded) {
       observeLiquidity(result.investigations,archivedChanges(earlierSamples,at));
       result.investigations.seeded=true;
@@ -283,7 +283,7 @@ function report({ catalog, state }) {
     selection: catalog?.rows.filter(r => r.forecast > 0 && /^[A-Z]{1,5}$/u.test(r.symbol))
       .sort((a,b) => b.sales - a.sales || a.cik - b.cik).slice(0,32)
       .map(({ symbol, cik, forecast, filing, identity, observedAt }) => ({ symbol, cik, forecast, filing, identity, observedAt })),
-    investigations:inquiryReport(state?.investigations),discoveryResearch:researchReport(state?.discovery),economics:economicReport(state?.rates),revenue:revenueReport(state?.revenue),currentStocks:state?.currentStocks,us:usReport(state?.us),intraday:intradayReport(state?.intraday),stockStudy:stockReport(state?.daily), ranking:rankingReport(state?.daily?.study),
+    investigations:inquiryReport(state?.investigations),discoveryResearch:researchReport(state?.discovery),economics:economicReport(state?.rates),revenue:revenueReport(state?.revenue),currentStocks:stockReportWithVolume(state?.currentStocks),us:usReport(state?.us),intraday:intradayReport(state?.intraday),stockStudy:stockReport(state?.daily), ranking:rankingReport(state?.daily?.study),
     settlements:state?.settlements,filings:filingReport(state?.filings),
     returns:state?.issuers && { start:state.issuers.cohort?.at, count:state.issuers.cohort?.names.length,
       last:state.issuers.last,retryAt:state.issuers.retryAt },
@@ -291,7 +291,7 @@ function report({ catalog, state }) {
     laggards: catalog?.rows.slice(-12).reverse(), equityFeed: state?.equityFeed,
     portfolios: { crypto: portfolioReport(state?.crypto), stocks: portfolioReport(state?.stocks) } };
 }
-export const alpacaMarkets = { id: 'alpaca', redirect:stockRedirect, timeout:url=>[catalogOrigin,philadelphia].includes(url.origin)?14000:url.pathname.startsWith('/Archives/edgar/')?16000:[indexOrigin,pricingOrigin].includes(url.origin)?6500:url.origin===barOrigin ? 9000 : url.pathname.startsWith("/api/xbrl/company") ? 6500 : 30000, origins: [catalogOrigin,labor,philadelphia,indexOrigin,pricingOrigin,treasury,barOrigin,sec,'https://www.sec.gov',feed,fundOrigin,...stockOrigins],
+export const alpacaMarkets = { id: 'alpaca', redirect:stockRedirect, timeout:url=>[volumeOrigin,catalogOrigin,philadelphia].includes(url.origin)?14000:url.pathname.startsWith('/Archives/edgar/')?16000:[indexOrigin,pricingOrigin].includes(url.origin)?6500:url.origin===barOrigin ? 9000 : url.pathname.startsWith("/api/xbrl/company") ? 6500 : 30000, origins: [volumeOrigin,catalogOrigin,labor,philadelphia,indexOrigin,pricingOrigin,treasury,barOrigin,sec,'https://www.sec.gov',feed,fundOrigin,...stockOrigins],
   refresh: 86400000, needsDiscovery:catalog => !catalog.margins ||
     !catalog.rows?.length || catalog.rows.some(r=>!r.identity || !Number.isSafeInteger(r.observedAt)),
   discover, sample, report };

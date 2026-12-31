@@ -1,9 +1,51 @@
 import { digest } from '@red-cup-engineering/financial-brokerage-engine/experiment';
-import { pricingOrigin,tradeTime,easternParts,regularWindow } from './issuer-pricing.mjs';
+import { pricingOrigin,quote,tradeTime,easternParts,regularWindow } from './issuer-pricing.mjs';
 import { matchedListings } from './us-bars.mjs';
 
 const minute=60000,day=86400000;
 const requireData=ok=>{if(!ok) throw Error('invalid-stock-chart');};
+
+export const volumeOrigin='https://cdn.finra.org';
+
+// FINRA reports transactions at its facilities. This is a separate daily
+// measurement, never consolidated intraday volume or short interest.
+export function reportedVolume(page,date) {
+  const lines=page.data.toString('utf8').trim().split(/\r?\n/u);
+  requireData(lines.shift()==='Date|Symbol|ShortVolume|ShortExemptVolume|TotalVolume|Market');
+  const n=Number(lines.pop());
+  requireData(lines.length===n && n>0 && n<=100000 && Date.parse(date)<page.at);
+  const volumes=new Map();
+  for(const line of lines) {
+    const [stamp,symbol,short,exempt,total,market]=line.split('|');
+    requireData(stamp===date.replaceAll('-','') && symbol && market &&
+      [short,exempt,total].every(v=>/^\d{1,14}(?:\.\d{1,6})?$/u.test(v)) &&
+      Number(short)<=Number(total) && Number(exempt)<=Number(total) && !volumes.has(symbol));
+    volumes.set(symbol,Number(total));
+  }
+  return volumes;
+}
+
+async function dailyVolume(previous,date,at,names,read) {
+  if(previous?.date===date && (previous.source || previous.retry>at)) return previous;
+  if(!/^\d{4}-\d{2}-\d{2}$/u.test(date) || Date.parse(date)+day>at || at-Date.parse(date)>7*day) return;
+  try {
+    const page=await read(volumeOrigin+'/equity/regsho/daily/CNMSshvol'+date.replaceAll('-','')+'.txt','bytes');
+    const volumes=reportedVolume(page,date);
+    const matched=names.filter(r=>volumes.has(r.symbol)).map(r=>[r.key,volumes.get(r.symbol)]);
+    requireData(matched.length);
+    return {date,source:page.id,received:page.at,matched};
+  } catch {return {date,retry:at+60*minute};}
+}
+
+export function stockReportWithVolume(lab) {
+  if(!lab) return;
+  const {volume,...stream}=lab;
+  if(!volume) return stream;
+  const {matched=[],...meta}=volume;
+  const lookup=new Map(matched);
+  return {...stream,volume:{...meta,count:matched.length},
+    checks:stream.checks.map(r=>({...r,reportedShares:lookup.get(r.key)}))};
+}
 
 // The chart's x encodes the Eastern wall clock in UTC fields. Check the
 // accompanying printed clock before translating to an actual instant.
@@ -84,6 +126,7 @@ function freeze(lab,panels,at) {
 export async function currentStocks(prior,at,catalog,daily,read) {
   const lab=structuredClone(prior??{version:1,scored:0,missing:0,cursor:0,loss:{continuation:0,reversal:0,unchanged:0}});
   const names=matchedListings(catalog,daily);
+  if(names.length) lab.volume=await dailyVolume(lab.volume,daily.date,at,names,read);
   if(!regularWindow(at) || !(names.length>=8 && Date.parse(daily.date)<=at && at-Date.parse(daily.date)<7*day)) {
     score(lab,[],at);
     return {...lab,checked:at,status:'Outside session or missing membership',checks:[],fresh:0};
@@ -122,6 +165,17 @@ export async function currentStocks(prior,at,catalog,daily,read) {
       Object.assign(check,{count:prices.length,latest,age:last-latest.at});
       if(check.age<=5*minute) panels.push({...check,prices});
     } catch {check.missing=true;}
+  }
+  // A two-sided quote can keep the current price display available
+  // during a chart interruption. It cannot reconstruct a missing minute.
+  for(const c of checks.filter(c=>c.missing || last-c.latest.at>5*minute).slice(0,3)) {
+    try {
+      const page=await read(pricingOrigin+'/api/quote/'+c.symbol+'/info?assetclass=stocks');
+      const mark=quote(page,c.symbol,c.key);
+      if(page.at<last || !mark?.quoted) continue;
+      last=page.at;
+      c.fallback=mark;
+    } catch {c.quoteUnavailable=true;}
   }
   const current=panels.filter(p=>last-p.latest.at<=5*minute);
   score(lab,current,last);

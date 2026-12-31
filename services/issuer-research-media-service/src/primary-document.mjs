@@ -72,23 +72,35 @@ const terms=value=>new Set((value.replace(/([a-z])([A-Z])/gu,'$1 $2').toLowerCas
 
 // Keep the exact sentence, source and matched word. A match suggests a
 // proxy for testing. It does not establish that a reported cause is true.
-export function causalPassages(page,fields) {
+function clausesFrom(page,includeDenials=false) {
   const text=visibleReport(page);
   const clauses=[];
   for(const match of text.matchAll(/[^\n.!?]+(?:\.\d+[^\n.!?]*)*/gu)) {
     const quote=match[0].trim();
-    if(quote.length<55||quote.length>620||/\b(?:not|could|may|would|might|anticipated|expected|if|potentially|supplemental information|management believes|forward-looking)\b/iu.test(quote)) continue;
+    if(quote.length<55||quote.length>620||(!includeDenials && /\bnot\b/iu.test(quote)) || /\b(?:could|may|would|might|anticipated|expected|if|potentially|supplemental information|management believes|forward-looking)\b/iu.test(quote)) continue;
     const link=/\b(?:driven by|due to|resulting from|because of|as a result of|primarily attributable to|reflecting|offset by|resulted in|led to|contributed to)\b/iu.exec(quote);
     if(!link || link.index<10 || quote.length-link.index-link[0].length<9) continue;
     const left=quote.slice(0,link.index).trim(),right=quote.slice(link.index+link[0].length).trim();
     const active=/^(?:resulted in|led to|contributed to)$/iu.test(link[0]);
-    const [cause,effect]=active?[left,right]:[right,left];
+    // In a fronted clause the cause ends at the comma. Text after it
+    // describes the outcome, even when it repeats the name of a driver.
+    const fronted=!active && left.endsWith(',') && right.includes(',');
+    const split=right.indexOf(',');
+    const [cause,effect]=fronted?[right.slice(0,split),right.slice(split+1)]:
+      active?[left,right]:[right,left];
+    if(!cause.trim() || !effect.trim()) continue;
     clauses.push({quote,cause,effect,offset:match.index+match[0].indexOf(quote),source:page.id});
     if(clauses.length>=180) break;
   }
+  return clauses;
+}
+
+export function causalPassages(page,fields) {
+  const clauses=clausesFrom(page);
   const signatures=fields.map(f=>({tag:f.tag,words:terms(f.label+' '+f.tag)}));
   const hits=new Map();
   for(const c of clauses) {
+    if(/\b(?:never|no material|insignificant|unaffected|immaterial|negligible)\b/iu.test(c.quote)) continue;
     const tokens=terms(c.cause);
     for(const {tag,words} of signatures) {
       const common=[...words].filter(t=>tokens.has(t));
@@ -98,6 +110,45 @@ export function causalPassages(page,fields) {
     }
   }
   return hits;
+}
+
+// Only score terms actually present on the result side. Currency or
+// valuation conventions alone cannot explain an operating response.
+const outcomeWords=value=>new Set(value.replace(/([a-z])([A-Z])/gu,'$1 $2').toLowerCase()
+  .match(/[a-z]{4,}/gu)?.map(w=>w.replace(/ies$/u,'y').replace(/([^s])s$/u,'$1'))
+  .filter(w=>!['total','other','current','noncurrent','change','increase','decrease','amount','value','general'].includes(w)));
+const signed=text=>{
+  const up=/\b(?:higher|increas\w*|grew|growth|rising|rose|more)\b/iu.test(text);
+  const down=/\b(?:lower|decreas\w*|declin\w*|fell|reduc\w*|less)\b/iu.test(text);
+  return Number(up)-Number(down);
+};
+export function reportedEffect(passage,measure) {
+  const words=outcomeWords(measure.label+' '+measure.tag);
+  const effect=outcomeWords(passage.effect);
+  const common=[...words].filter(w=>effect.has(w));
+  const linked=common.length>=Math.max(1,Math.min(2,words.size),Math.ceil(words.size/2));
+  const accounting=/\b(?:fair value|level [123]|carrying value|discount rate|valuation allowance|reclassification|accounting standard|adoption of|measured at)\b/iu.test(passage.quote);
+  const denied=/\b(?:not|never|no material|insignificant|unaffected|immaterial|negligible)\b/iu.test(passage.quote);
+  const sign=signed(passage.cause)*signed(passage.effect)*(/offset by/iu.test(passage.quote)?-1:1);
+  return {common,linked,accounting,denied,sign:denied || accounting ? 0:sign};
+}
+
+export function inspectTransmission(page,branch,measure) {
+  const words=branch.passage.common;
+  const hits=[];
+  for(const p of clausesFrom(page,true)) {
+    const actual=terms(p.cause);
+    if(!words.every(w=>actual.has(w))) continue;
+    const result=reportedEffect(p,measure);
+    const repeated=p.quote.replace(/\s+/gu,' ')===branch.passage.quote.replace(/\s+/gu,' ');
+    const contrary=result.linked && !result.accounting && !repeated &&
+      (result.denied || result.sign===-Math.sign(branch.equation.beta[2]));
+    const supports=result.linked && !result.accounting && !repeated && !result.denied &&
+      result.sign===Math.sign(branch.equation.beta[2]);
+    hits.push({passage:p,result,contrary,supports,repeated});
+  }
+  const rank=h=>h.contrary?5:h.supports?4:h.repeated?1:h.result.linked?3:2;
+  return hits.sort((a,b)=>rank(b)-rank(a))[0];
 }
 
 export function readNarrative(page) {
