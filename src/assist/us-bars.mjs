@@ -94,6 +94,36 @@ export async function readBars(read,symbol,date) {
   return {...window,bars};
 }
 
+// Reconstruct only failed requests with no later success in this exact
+// sweep. Never infer membership from the current holdings or rescore a
+// previously successful response. Require the start of the sweep.
+export function recoverSweep(prior,earlierSamples,at) {
+  if(!prior?.health || prior.health.reconciled || prior.remaining.length || prior.repair.length || !earlierSamples) return prior;
+  const s=structuredClone(prior);
+  s.health.reconciled=at;
+  const candidates=new Map(),seen=new Set();
+  let start=false,original;
+  for(const sample of [...earlierSamples()].reverse()) {
+    const snapshot=sample.snapshot?.().us;
+    if(!snapshot || snapshot.date!==s.date) { start=true;break; }
+    original=snapshot;
+    for(const page of sample.pages) {
+      if(!page.url.startsWith(barOrigin+'/api/analysis/technical?')) continue;
+      const symbol=new URL(page.url).searchParams.get('symbol');
+      if(!page.failed) seen.add(symbol);
+      else if(!snapshot.health) candidates.set(symbol,sample.id);
+    }
+  }
+  if(!start || !original?.remaining) return s;
+  const unavailable=original.remaining.filter(r=>candidates.has(r.symbol)&&!seen.has(r.symbol));
+  const missing=s.visited-s.accepted-s.health.exhausted;
+  if(unavailable.length>missing) return s;
+  s.repair=unavailable.map(item=>({...item,attempt:1,failedSample:candidates.get(item.symbol)}));
+  s.health.restored=s.repair.length;
+  if(s.repair.length) s.retry=at;
+  return s;
+}
+
 // A sweep visits each issuer once, in fund order. Freeze the universe
 // until the next trading date and never add a late name to a scored batch.
 export async function usBars(prior,at,catalog,daily,read,observe) {
@@ -110,7 +140,7 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
   if (date===s.date && s.remaining && !s.remaining.length && !s.repair?.length) return {...s,failed:0,retry:at+3600000};
   if (date!==s.date || !s.remaining) {
     s.repair=[];
-    s.health={recovered:0,exhausted:0,compared:0,divergent:0,last:[]};
+    s.health={reconciled:at,recovered:0,exhausted:0,compared:0,divergent:0,last:[]};
     s.remaining=names;
     s.membership=daily.date;
     s.universeSource=daily.id;

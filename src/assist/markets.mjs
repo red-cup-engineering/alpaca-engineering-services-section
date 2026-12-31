@@ -13,7 +13,7 @@ import { observe, portfolioReport } from '@red-cup-engineering/financial-brokera
 import { rankingReport, refreshChallenger, researchHypotheses } from '@red-cup-engineering/financial-brokerage-engine/ranking';
 import { archivedStocks, issuerPanel, dailyStocks,stockReport } from './daily-stocks.mjs';
 import { intradayStocks, intradayReport, stockOrigins, stockRedirect } from './intraday.mjs';
-import { usBars, usReport, barOrigin, barChanges, archivedChanges } from './us-bars.mjs';
+import { recoverSweep,usBars, usReport, barOrigin, barChanges, archivedChanges } from './us-bars.mjs';
 import { insiderFilings,filingReport } from './insider-filings.mjs';
 import { settlementPrices } from './settlement-prices.mjs';
 import { issuerReturns } from './issuer-returns.mjs';
@@ -258,8 +258,12 @@ async function sample({ read, state, catalog, feeds, research, at, earlierSample
       observeLiquidity(result.investigations,archivedChanges(earlierSamples,at));
       result.investigations.seeded=true;
     }
-    result.currentStocks=await currentStocks(state?.currentStocks,at,catalog,result.daily,read);
-    result.us=await usBars(state?.us,at,catalog,result.daily,read,
+    const directory=result.investigations.network?.directory;
+    const universe=directory && directory.expires>at && archive?{rows:archive(directory.id).data
+      .filter(([cik,name,symbol,exchange])=>Number.isSafeInteger(cik) && supported.has(exchange) && /^[A-Z]{1,5}$/u.test(symbol))
+      .map(([cik,name,symbol,exchange])=>({cik,symbol,exchange,identity:digest([cik,symbol,exchange])}))}:catalog;
+    result.currentStocks=await currentStocks(state?.currentStocks,at,universe,result.daily,read);
+    result.us=await usBars(recoverSweep(state?.us,earlierSamples,at),at,universe,result.daily,read,
       sheet=>observeLiquidity(result.investigations,barChanges(sheet)));
     if (result.us.failed) result.gaps.push({stream:'US five-minute bars',reason:result.us.failed+' unavailable',retryAfter:result.us.retry});
   }

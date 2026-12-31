@@ -8,7 +8,7 @@ const requireData=ok=>{if(!ok) throw Error('invalid-stock-chart');};
 import { dailyVolume } from '@red-cup-engineering/financial-brokerage-engine/equity-evidence';
 export function stockReportWithVolume(lab) {
   if(!lab) return;
-  const {volume,...stream}=lab;
+  const {volume,covered,...stream}=lab;
   if(!volume) return stream;
   const {matched=[],...meta}=volume;
   const lookup=new Map(matched);
@@ -85,6 +85,7 @@ function freeze(lab,panels,at) {
       rows.push({key,symbol,source,received,from:a.price,to:b.price,bps:10000*(b.price/a.price-1)});
     }
     if(rows.length<5) continue;
+    rows.splice(10);
     const avg=rows.reduce((n,r)=>n+r.bps,0)/rows.length;
     for(const r of rows) r.forecast=r.bps-avg;
     lab.pending={id:digest([at,through,start,end,rows]),registered:at,through,start,end,rows};
@@ -94,50 +95,61 @@ function freeze(lab,panels,at) {
 
 export async function currentStocks(prior,at,catalog,daily,read) {
   const lab=structuredClone(prior??{version:1,scored:0,missing:0,cursor:0,loss:{continuation:0,reversal:0,unchanged:0}});
+  lab.version=2;
   const names=matchedListings(catalog,daily);
-  if(names.length) lab.volume=await dailyVolume(lab.volume,daily.date,at,names,read);
+  if(names.length) {
+    const universe=digest(names.map(r=>r.key));
+    const priorVolume=lab.volume?.universe===universe?lab.volume:undefined;
+    const volume=await dailyVolume(priorVolume,daily.date,at,names,read);
+    lab.volume=volume && {...volume,universe};
+  }
   if(!regularWindow(at) || !(names.length>=8 && Date.parse(daily.date)<=at && at-Date.parse(daily.date)<7*day)) {
     score(lab,[],at);
-    return {...lab,checked:at,status:'Outside session or missing membership',checks:[],fresh:0};
+    return {...lab,coverage:undefined,checked:at,status:'Outside session or missing membership',checks:[],fresh:0};
   }
-  const next=new Map(names.slice(0,6).map(r=>[r.key,r]));
-  let cursor=lab.cursor;
-  // Preserve the old cohort through settlement. Only advance the rotating
-  // group when a new comparison is actually registered.
-  if(!lab.pending || at>=lab.pending.end) {
-    const rotate=names.slice(6);
-    while(next.size<Math.min(10,names.length)) {
-      const r=rotate[cursor%rotate.length];
-      cursor=(cursor+1)%rotate.length;
-      next.set(r.key,r);
-    }
-  }
-  const batch=new Map(next);
-  for(const r of lab.pending?.rows??[]) {
+  // Rotate collection independently of whether a trial is due. Reserve
+  // slots for the exact identities frozen into a due comparison.
+  const session=new Date(at).toISOString().slice(0,10);
+  const priorCoverage=lab.coverage;
+  const same=priorCoverage?.date===session && priorCoverage.membership===daily.id;
+  const covered=new Set(same?lab.covered:[]);
+  const batch=new Map();
+  if(lab.pending && at>=lab.pending.end) for(const r of lab.pending.rows) {
     const match=names.find(n=>n.key===r.key);
-    if(match) batch.set(r.key,match);
+    if(match) batch.set(match.key,match);
   }
-  const panels=[];
-  const checks=[];
-  let last=at;
-  for(const {symbol,key} of batch.values()) {
+  const cursor=same?lab.cursor%names.length:0;
+  for(let i=0;i<names.length && batch.size<96;i++) {
+    const index=(cursor+i)%names.length;
+    const r=names[index];
+    if(!batch.has(r.key)) batch.set(r.key,{...r,index});
+  }
+  const panels=[],checks=[];
+  let last=at,failed=0;
+  for(const {symbol,key,index} of batch.values()) {
+    if(failed>=4 || last-at>105000) break;
+    if(index!=null) lab.cursor=(index+1)%names.length;
     const check={symbol,key};
     checks.push(check);
     try {
       const page=await read(pricingOrigin+'/api/quote/'+symbol+'/chart?assetclass=stocks');
       requireData(page.at>=last);
       last=page.at;
+      failed=0;
       check.source=page.id;
       check.received=last;
       const prices=minutePrices(page,symbol);
       const latest=prices.at(-1);
       Object.assign(check,{count:prices.length,latest,age:last-latest.at});
-      if(check.age<=5*minute) panels.push({...check,prices});
-    } catch {check.missing=true;}
+      if(check.age<=5*minute) panels.push({...check,prices,rotate:index!=null});
+    } catch {
+      check.missing=true;
+      if(!check.source) failed++;
+    }
   }
   // A two-sided quote can keep the current price display available
   // during a chart interruption. It cannot reconstruct a missing minute.
-  for(const c of checks.filter(c=>c.missing || last-c.latest.at>5*minute).slice(0,3)) {
+  for(const c of (failed>=4?[]:checks).filter(c=>c.missing || last-c.latest.at>5*minute).slice(0,3)) {
     try {
       const page=await read(pricingOrigin+'/api/quote/'+c.symbol+'/info?assetclass=stocks');
       const mark=quote(page,c.symbol,c.key);
@@ -149,9 +161,13 @@ export async function currentStocks(prior,at,catalog,daily,read) {
   const current=panels.filter(p=>last-p.latest.at<=5*minute);
   score(lab,current,last);
   if(!lab.pending) {
-    freeze(lab,current.filter(r=>next.has(r.key)),last);
-    if(lab.pending) lab.cursor=cursor;
+    const rotating=current.filter(r=>r.rotate);
+    freeze(lab,rotating.length>=5?rotating:current,last);
   }
+  for(const p of current) covered.add(p.key);
+  lab.covered=names.filter(r=>covered.has(r.key)).map(r=>r.key);
+  lab.coverage={date:session,membership:daily.id,universe:names.length,seen:lab.covered.length,
+    missing:checks.length-current.length,paused:failed>=4,attempts:(same?priorCoverage.attempts:0)+checks.length};
   return {...lab,checked:at,received:last,checks,fresh:current.length,membership:daily.id,
     status:current.length>=5?'Current minute prices':'Insufficient current prices'};
 }

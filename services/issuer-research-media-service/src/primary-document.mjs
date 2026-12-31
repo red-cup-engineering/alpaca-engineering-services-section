@@ -203,3 +203,51 @@ export async function acquireReport(q,read) {
   requireValue(full.at>=page.at && full.at<q.market.close,'late-filing');
   return {...report,...readNarrative(full)};
 }
+
+// A legal entity is distinct from its product, a common noun or an
+// ambiguous symbol. Keep aliases only when the directory agrees on a CIK.
+const words=s=>s.toLowerCase().replace(/[^a-z0-9]+/gu,' ').trim().split(' ');
+export function issuerNames(listing) {
+  requireValue(listing.fields.join(',')==='cik,name,ticker,exchange','invalid-listing');
+  const names=new Map();
+  for(const [cik,legal,symbol,exchange] of listing.data) {
+    if(!Number.isSafeInteger(cik)||!['NYSE','Nasdaq'].includes(exchange)||!/^[A-Z]{1,5}$/u.test(symbol)) continue;
+    const full=words(legal.split('/')[0]);
+    if(!full.length || full.length>10) continue;
+    const short=full.slice();
+    while(/^(?:corp|corporation|inc|incorporated|co|company|plc|ltd|limited|holdings|group)$/u.test(short.at(-1))) short.pop();
+    for(const tokens of [full,short]) {
+      if(!tokens.length || tokens.length===1 && (tokens[0].length<5 ||
+        /^(?:international|service|services|target|first|market|range|transaction|customer|supply|trade|united|capital|general|future|enterprise|system|standard|information|support|production|products|global|partners|financial|digital|energy|sales|resources|direct|consumer|national|public|commercial|technology|materials|management|construction|american|company)$/u.test(tokens[0]))) continue;
+      const k=tokens.join(' ');
+      if(names.has(k) && names.get(k)?.cik!==cik) names.set(k,null);
+      else names.set(k,{cik,symbol,legal});
+    }
+  }
+  return names;
+}
+
+const roles=[
+  ['customer',/\b(?:sales|shipments|deliveries|sold|sells?|supplied|supplies|shipped|delivered)\b(?:\s+[\w-]+){0,6}\s+to\s+$|\b(?:revenue|revenues|orders)\s+(?:derived\s+)?from\s+$|\b(?:our|largest|major|significant|principal)\s+(?:\w+\s+){0,2}customers?(?:\s+(?:include|includes|including|is|was|such as))?[:,]?\s+$/iu],
+  ['delivery obligation',/\brequired to deliver\b.{1,105}\bto\s+$/iu],
+  ['supplier',/\b(?:purchase[ds]?|purchasing|procure[ds]?|sourc(?:e[ds]?|ing)|buy|buys|obtain(?:ed|s)?)\b(?:\s+[\w-]+){0,6}\s+from\s+$|\b(?:manufactured|supplied|fabricated)\s+(?:for us\s+)?by\s+$|\b(?:our|primary|sole|major|principal)\s+(?:\w+\s+){0,2}suppliers?(?:\s+(?:include|includes|including|is|was|such as))?[:,]?\s+$/iu]
+];
+export function tradingLinks(page,cik,names) {
+  const text=visibleReport(page),links=[];
+  for(const hit of text.matchAll(/\b(?:to|from|by|customers?|suppliers?|include|includes|including|is|was|such as)\b[:,]?\s+(?=[A-Z])/gu)) {
+    const end=hit.index+hit[0].length;
+    const before=text.slice(Math.max(0,end-240),end).split(/[;\n!?]|\.(?=\s)/u).at(-1);
+    const role=roles.find(([,pattern])=>pattern.test(before))?.[0];
+    if(!role || /\b(?:could|may|would|might|potential|proposed|if|not|never|no longer|ceased|terminated|former|expected|receivable|shares|stock|debt|securities|business|asset|assets|operations|acquisition|disposal|divestiture|sale of|repay|intersegment|intercompany|competitor|lawsuit|litigation|patent|proceeds)\b/iu.test(before)) continue;
+    const tail=text.slice(end,end+150).split(/[\n;()]/u)[0];
+    const tokens=words(tail);
+    let firm;
+    for(let i=Math.min(10,tokens.length);i>=1 && !firm;i--) firm=names.get(tokens.slice(0,i).join(' '));
+    if(!firm || firm.cik===cik || links.some(r=>r.cik===firm.cik&&r.role===role)) continue;
+    if(/^(?:[^.\n]{0,80}\b(?:intersegment|intercompany|competitor|subsidiaries|litigation|lawsuit|hypothetical|potential|if)\b)/iu.test(tail)) continue;
+    const offset=end-before.length;
+    links.push({...firm,role,offset,quote:text.slice(offset,end+tail.length),source:page.id});
+    if(links.length===10) break;
+  }
+  return links;
+}
