@@ -70,3 +70,27 @@ test('holdings delayed one session do not suppress newer bars or move a terminal
   assert.equal(s.accepted,12);
   assert.equal(s.latest.count,12*78);
 });
+
+test('a completed sweep rotates freshness checks without mutating historical panels',async()=>{
+  const names=Array.from('ABCDEFGHIJKL');
+  const catalog={rows:names.map((symbol,i)=>({symbol,cik:i+1,identity:'listing'+i,exchange:'Nasdaq'}))};
+  const daily={date,study:{previous:names.map(s=>['FIGI/'+s+'/XNGS',1000])}};
+  const read=async url=>page(new URL(url).searchParams.get('symbol'));
+  const sweep=await usBars(null,at,catalog,daily,read);
+  const later=at+900000;
+  const next=await usBars(sweep,later,catalog,daily,async url=>{
+    const r=await read(url);
+    r.at=later;
+    if(r.data.symbol==='A') throw Error('offline');
+    if(r.data.symbol==='C') {
+      for(const [key,v] of Object.entries(r.data['5m'])) v.push(key==='timestamp'?later/1000-300:v[5]);
+    }
+    return r;
+  });
+  assert.equal(next.delay.timely,1);
+  assert.equal(next.delay.checks[1].age,later-(open+78*300000));
+  assert.deepEqual(next.sessions,sweep.sessions);
+  const rotated=await usBars(JSON.parse(JSON.stringify(next)),later+300000,catalog,daily,read);
+  assert.equal(rotated.delay.checks[0].symbol,'E');
+  assert.equal(rotated.accepted,sweep.accepted);
+});

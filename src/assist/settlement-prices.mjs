@@ -1,4 +1,4 @@
-import { crc32, inflateRawSync } from 'node:zlib';
+import { archive } from '@red-cup-engineering/web-source-acquisition-engine/archive';
 
 const directory = 'https://www.sec.gov/data-research/sec-markets-data/fails-deliver-data';
 const origin = 'https://www.sec.gov/files/data/fails-deliver-data/';
@@ -7,16 +7,9 @@ function check(value) { if (!value) throw Error('invalid-settlement-data'); }
 
 // SEC publishes one text member per release. Never extract an archive to disk.
 export function unpack(bytes,period) {
-  const u16 = i => bytes.readUInt16LE(i), u32 = i => bytes.readUInt32LE(i);
-  const end = bytes.length-22, central = u32(end+16);
-  check(u32(end) === 0x06054b50 && u16(end+10) === 1 && u32(central) === 0x02014b50 &&
-    u32(central+42) === 0 && u32(0) === 0x04034b50 && u16(8) === 8 && !(u16(6)&1));
-  check(bytes.toString('ascii',30,30+u16(26)).toLowerCase() === 'cnsfails'+period+'.txt');
-  const start = 30+u16(26)+u16(28), stop = start+u32(central+20);
-  check(stop <= central);
-  const content = inflateRawSync(bytes.subarray(start,stop),{ maxOutputLength:16*1024*1024 });
-  check(content.length === u32(central+24) && crc32(content) === u32(central+16));
-  return content.toString('latin1');
+  const zip=archive(bytes);
+  check(zip.names.length===1 && zip.names[0].toLowerCase()==='cnsfails'+period+'.txt');
+  return zip.read(zip.names[0],16*1024*1024).toString('latin1');
 }
 
 // Price is the SEC file's prior-session reference, in unadjusted USD cents.

@@ -48,7 +48,9 @@ export function supportsExposure({name,quote}) {
   if(name==='consumer prices') return !/inflation reduction act|inflation.adjusted|hyperinflation|food security|climate change/iu.test(quote) &&
     /cost|pricing|prices|customers|margin|demand|expenses/iu.test(quote);
   if(name==='oil prices') return /fuel|gasoline|diesel/iu.test(quote) && !/jet fuel|aviation fuel/iu.test(quote);
-  if(name==='interest rates') return /\b(?:borrowing costs?|interest expense|debt service|revolving (?:credit|facilit\w+)|borrowings|variable[- ]rate debt|refinanced debt|outstanding debt|debt obligations|debt financing|debt maturities|debt instruments|debt repayments|credit facilit\w+|pay interest)\b/iu.test(quote) &&
+  if(name==='interest rates') return !/\b(?:tenants?|customers?|borrowers?|property owners?|homebuyers?|suppliers?|clients?|franchisees?)(?:['’]s?)?\s+(?:own |higher |increased |rising )?(?:borrowing costs?|debt service|borrowings|credit facilit\w+)/iu.test(quote) &&
+    !/\b(?:borrowing costs?|interest expense|debt service) (?:for|of|on) (?:our |the )?(?:customers?|tenants?|borrowers?|clients?|property owners?|suppliers?|franchisees?)\b/iu.test(quote) &&
+    /\b(?:borrowing costs?|interest expense|debt service|revolving (?:credit|facilit\w+)|borrowings|variable[- ]rate debt|refinanced debt|outstanding debt|debt obligations|debt financing|debt maturities|debt instruments|debt repayments|credit facilit\w+|pay interest)\b/iu.test(quote) &&
     !/\b(?:fixed.income|investments?|receivables?|fair value|discount rate|pension|market value|incremental borrowing rate|portfolio)\b/iu.test(quote);
   if(name==='exchange rate') return !/comprehensive income|translation adjustments?|pension|foreign currency translation (?:income|loss|gain)/iu.test(quote) &&
     /\b(?:revenue\w*|sales|selling prices|operating income|operating margins?|net sales|turnover)\b/iu.test(quote);
@@ -83,7 +85,11 @@ export function readNarrative(page) {
         const score=Number(Boolean(amount))*2+Number(/\b(?:increase|decline|impact|effect|revenue|sales|decrease|driven|due to|affected)\w*\b/iu.test(quote));
         const group=channel?drivers:found,prior=group.get(name);
         if(channel) {
-          const role=/hedg|offset|surcharge|pass.through|recover(?:ed|y)|mitigat|fixed.rate|price increases/iu.test(quote)?'offset':
+          const offset=name==='interest rates'?/fixed.rate|rate swaps?|interest rate hedg/iu:
+            name==='oil prices'?/surcharges?|fuel hedg|pass.through/iu:
+            name==='exchange rate'?/currency hedg|foreign exchange contracts?/iu:
+            /price increases|pass.through|surcharge/iu;
+          const role=offset.test(quote)?'offset':
             /higher costs|increased|adverse|decrease|reduced|decline|pressure|unfavorable/iu.test(quote)?'pressure':'mention';
           const key=name+'/'+role;
           if(!passages.has(key)||passages.get(key).score<score) passages.set(key,{role,quote,offset:match.index+start,score});

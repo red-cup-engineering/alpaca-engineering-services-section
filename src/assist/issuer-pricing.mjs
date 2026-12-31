@@ -68,7 +68,10 @@ export async function stockInvestigations(previous,pages,daily,frames,catalog,at
     q.marketCheck=at;
     let book;
     if(q.external.qualified && catalog.rows.some(r=>r.symbol===q.asset && r.cik===q.cik && r.identity===q.market.identity)) {
-      try {book=await getQuote(read,q.asset,q.market.rule);} catch {s.failures++;}
+      try {
+        book=await getQuote(read,q.asset,q.market.rule);
+        q.quoteCheck={at,status:!book?.quoted?'No fresh two-sided quote':book.session!=='regular'?'Outside regular hours':'Quote received'};
+      } catch {s.failures++;q.quoteCheck={at,status:'Quote source unavailable'};}
     }
     observeExperiment(s,q,at,book);
   }
