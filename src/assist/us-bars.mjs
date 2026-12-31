@@ -61,35 +61,53 @@ export async function readBars(read,symbol,date,alternate=false) {
   return {...window,bars};
 }
 
-// Reconstruct only failed requests with no later success in this exact
-// sweep. Never infer membership from the current holdings or rescore a
-// previously successful response. Require the start of the sweep.
+// Rebuild a finished legacy sweep once. Require the original exchange
+// identities and the exact count of usable histories before any retry.
+// The current holdings cannot tell us who belonged to an older panel.
 export function recoverSweep(prior,earlierSamples,at) {
-  if(!prior?.health || prior.health.dual || prior.remaining.length || prior.repair.length || !earlierSamples) return prior;
+  if(!prior?.health || prior.health.inventory || prior.remaining.length || prior.repair.length || !earlierSamples) return prior;
   const s=structuredClone(prior);
-  s.health.dual=at;
-  s.health.reconciled??=at;
-  const candidates=new Map(),seen=new Set();
-  let start=false,original;
-  for(const sample of [...earlierSamples()].reverse()) {
-    const snapshot=sample.snapshot?.().us;
-    if(!snapshot || snapshot.date!==s.date) { start=true;break; }
-    original=snapshot;
+  const inventory=s.health.inventory={at,status:'Incomplete journal',samples:0};
+  const successes=new Set(),failures=new Map();
+  let first;
+  for(const sample of [...earlierSamples('stock-sweep')].reverse()) {
+    const state=sample.snapshot();
+    if(state?.us?.date!==s.date) {
+      if(!first) return s;
+      const original=first.snapshot(),frozen=original.us;
+      if(!original.daily?.id || original.daily.id!==frozen.universeSource || frozen.universeSource!==s.universeSource) return s;
+      const names=matchedListings(first.listing(),original.daily);
+      inventory.original=first.id;
+      inventory.status='Membership mismatch';
+      if(names.length!==s.universe || s.visited!==names.length || names.length!==frozen.visited+frozen.remaining.length ||
+        frozen.remaining.some((r,i)=>names[frozen.visited+i].key!==r.key)) return s;
+      const accepted=names.filter(r=>successes.has(r.symbol));
+      inventory.valid=accepted.length;
+      inventory.status='Acceptance mismatch';
+      if(accepted.length!==s.accepted || successes.size!==accepted.length) return s;
+      s.repair=names.filter(r=>!successes.has(r.symbol)).map(r=>({...r,attempt:1,failedSample:failures.get(r.symbol)??first.id}));
+      s.health.restored=s.repair.length;
+      s.health.exhausted=0;
+      inventory.status='Verified';
+      if(s.repair.length) s.retry=at;
+      return s;
+    }
+    inventory.samples++;
+    first=sample;
     for(const page of sample.pages) {
       if(!page.url.startsWith(barOrigin+'/api/analysis/technical?')) continue;
       const symbol=new URL(page.url).searchParams.get('symbol');
-      if(!page.failed) seen.add(symbol);
-      else candidates.set(symbol,sample.id);
+      if(successes.has(symbol)) continue;
+      if(!page.failed) {
+        const data=sample.decode(page);
+        let valid=false;
+        try {valid=parseBars({data,at:page.at},symbol).some(b=>new Date(b.at).toISOString().startsWith(s.date));}
+        catch { /* Malformed history remains eligible for a different source. */ }
+        if(valid) {successes.add(symbol);continue;}
+      }
+      failures.set(symbol,sample.id);
     }
   }
-  if(!start || !original?.remaining) return s;
-  const unavailable=original.remaining.filter(r=>candidates.has(r.symbol)&&!seen.has(r.symbol));
-  const missing=s.visited-s.accepted;
-  if(unavailable.length>missing) return s;
-  s.repair=unavailable.map(item=>({...item,attempt:1,failedSample:candidates.get(item.symbol)}));
-  s.health.restored=s.repair.length;
-  s.health.exhausted=Math.max(0,s.health.exhausted-s.repair.length);
-  if(s.repair.length) s.retry=at;
   return s;
 }
 
@@ -109,7 +127,7 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
   if (date===s.date && s.remaining && !s.remaining.length && !s.repair?.length) return {...s,failed:0,retry:at+3600000};
   if (date!==s.date || !s.remaining) {
     s.repair=[];
-    s.health={dual:at,reconciled:at,recovered:0,exhausted:0,compared:0,divergent:0,last:[]};
+    s.health={inventory:{at,status:'New sweep'},reconciled:at,recovered:0,exhausted:0,compared:0,divergent:0,last:[]};
     s.remaining=names;
     s.membership=daily.date;
     s.universeSource=daily.id;
