@@ -1,4 +1,4 @@
-import {inquiryReport,indexOrigin,catalogOrigin,observeLiquidity} from '@red-cup-engineering/financial-brokerage-engine/investigations';
+import {inquiryReport,indexOrigin,catalogOrigin,labor,observeLiquidity} from '@red-cup-engineering/financial-brokerage-engine/investigations';
 import {stockInvestigations,pricingOrigin} from './issuer-pricing.mjs';
 import { issuerDrivers } from './issuer-drivers.mjs';
 import { researchReport } from '@red-cup-engineering/financial-brokerage-engine/source-research';
@@ -289,7 +289,7 @@ function report({ catalog, state }) {
     laggards: catalog?.rows.slice(-12).reverse(), equityFeed: state?.equityFeed,
     portfolios: { crypto: portfolioReport(state?.crypto), stocks: portfolioReport(state?.stocks) } };
 }
-export const alpacaMarkets = { id: 'alpaca', redirect:stockRedirect, timeout:url=>url.origin===catalogOrigin?14000:url.pathname.startsWith('/Archives/edgar/')?16000:[indexOrigin,pricingOrigin].includes(url.origin)?6500:url.origin===barOrigin ? 9000 : url.pathname.startsWith("/api/xbrl/company") ? 6500 : 30000, origins: [catalogOrigin,indexOrigin,pricingOrigin,treasury,barOrigin,sec,'https://www.sec.gov',feed,fundOrigin,...stockOrigins],
+export const alpacaMarkets = { id: 'alpaca', redirect:stockRedirect, timeout:url=>url.origin===catalogOrigin?14000:url.pathname.startsWith('/Archives/edgar/')?16000:[indexOrigin,pricingOrigin].includes(url.origin)?6500:url.origin===barOrigin ? 9000 : url.pathname.startsWith("/api/xbrl/company") ? 6500 : 30000, origins: [catalogOrigin,labor,indexOrigin,pricingOrigin,treasury,barOrigin,sec,'https://www.sec.gov',feed,fundOrigin,...stockOrigins],
   refresh: 86400000, needsDiscovery:catalog => !catalog.margins ||
     !catalog.rows?.length || catalog.rows.some(r=>!r.identity || !Number.isSafeInteger(r.observedAt)),
   discover, sample, report };

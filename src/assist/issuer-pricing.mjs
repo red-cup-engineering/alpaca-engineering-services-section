@@ -1,5 +1,5 @@
 import { factsUrl,issuerEvidence,subsequentFiling } from '@red-cup-engineering/issuer-research-media-service/economic-drivers';
-import { calibrate,propose,followTopic,resumeInquiries,settle } from '@red-cup-engineering/financial-brokerage-engine/investigations';
+import { observeExperiment,calibrate,propose,followTopic,resumeInquiries,settle } from '@red-cup-engineering/financial-brokerage-engine/investigations';
 import { unit } from '@red-cup-engineering/financial-brokerage-engine/experiment';
 
 export const pricingOrigin='https://api.nasdaq.com';
@@ -62,6 +62,16 @@ export function repricing(daily,frames,item) {
 export async function stockInvestigations(previous,pages,daily,frames,catalog,at,read) {
   const s=resumeInquiries(previous,at);
   await followTopic(s,at,read);
+  for(const q of s.pending.filter(q=>q.screen && q.external && !q.external.exit &&
+    (!q.external.execution || q.external.execution.entered)).sort((a,b)=>Number(!a.external.plan)-Number(!b.external.plan)||
+      (a.marketCheck??0)-(b.marketCheck??0)).slice(0,3)) {
+    q.marketCheck=at;
+    let book;
+    if(q.external.qualified && catalog.rows.some(r=>r.symbol===q.asset && r.cik===q.cik && r.identity===q.market.identity)) {
+      try {book=await getQuote(read,q.asset,q.market.rule);} catch {s.failures++;}
+    }
+    observeExperiment(s,q,at,book);
+  }
   const due=s.pending.find(q=>q.next<=at);
   if(due) {
     due.next=at+7*day;

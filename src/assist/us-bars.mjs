@@ -102,8 +102,10 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
   if (!fresh) return {...prior,status:'Waiting for matching listings',retry:at+step};
   const s=structuredClone(prior ?? {sessions:[],sweeps:0});
   if (s.date && date<s.date) return {...s,status:'Out-of-order session',retry:at+step};
-  if (date===s.date && s.remaining && !s.remaining.length) return {...s,retry:at+3600000};
+  if (date===s.date && s.remaining && !s.remaining.length && !s.repair?.length) return {...s,retry:at+3600000};
   if (date!==s.date || !s.remaining) {
+    s.repair=[];
+    s.health={recovered:0,exhausted:0,compared:0,divergent:0,last:[]};
     s.remaining=names;
     s.membership=daily.date;
     s.universeSource=daily.id;
@@ -117,25 +119,39 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
     s.pending=[];
   }
   const current=new Map(names.map(r=>[r.symbol,r.key]));
-  const batch=s.remaining.splice(0,16);
+  s.repair??=[];
+  const h=s.health??={recovered:0,exhausted:0,compared:0,divergent:0,last:[]};
+  const closing=new Map(daily.date===date?daily.study.previous:[]);
+  const retry=s.repair.splice(0,s.remaining.length?4:16);
+  const batch=retry.concat(s.remaining.splice(0,16-retry.length));
   s.checked=at;
   s.exclusions??={};
   s.failed=0;
   for(const item of batch) {
-    s.visited++;
+    if(!item.attempt) s.visited++;
     if (current.get(item.symbol)!==item.key) { s.failed++; continue; }
     try {
       const sheet=await readBars(read,item.symbol,date);
+      const close=sheet.bars.at(-1),mark=closing.get(item.key.slice(item.key.indexOf('/')+1));
+      if(close.slot===77 && mark>0) {
+        h.compared++;
+        const gap=Math.round(10000*(100*close.close/mark-1));
+        h.last=[...h.last,{symbol:item.symbol,gap,fund:daily.id,bars:sheet.id}].slice(-12);
+        if(Math.abs(gap)>300) {h.divergent++;throw Error('closing disagreement');}
+      }
+      if(item.attempt) h.recovered++;
       observe?.({...sheet,symbol:item.symbol});
       s.pending.push({...item,...sheet});
       s.accepted++;
     } catch(error) {
       s.failed++;
-      const reason=['invalid-us-bars','missing-date'].includes(error.message)?error.message:'request failed';
+      if((item.attempt??0)<2) s.repair.push({...item,attempt:(item.attempt??0)+1});
+      else h.exhausted++;
+      const reason=['closing disagreement','invalid-us-bars','missing-date'].includes(error.message)?error.message:'request failed';
       s.exclusions[reason]=(s.exclusions[reason]??0)+1;
     }
   }
-  s.retry=at+(s.remaining.length ? 4*60000 : 3600000);
+  s.retry=at+(s.remaining.length || s.repair.length ? 4*60000 : 3600000);
   s.status='Collecting a cross section';
   if (s.pending.length>=12 || (!s.remaining.length && s.pending.length>=6)) {
     const panel=s.pending.splice(0);
@@ -162,7 +178,7 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
       s.status=summary.groups ? 'Historical session evaluated' : 'Insufficient aligned bars';
     } else s.status='Already evaluated';
   }
-  if (!s.remaining.length) s.status='Sweep complete';
+  if (!s.remaining.length) s.status=s.repair.length?'Recovering missing bars':'Sweep complete';
   if (s.failed===batch.length) s.status='No usable responses in last batch';
   return s;
 }
@@ -171,5 +187,5 @@ export function usReport(s) {
   if (!s) return;
   const {latest,checked,date,universe,visited,accepted,failed,retry,status,sessions=[]}=s;
   return {source:'StocksScores · US listings · USD · five-minute OHLCV',status,date,checked,universe,membership:s.membership,exclusions:s.exclusions,
-    visited,accepted,failed,retry,latest,buffered:s.pending?.length ?? 0,sessions:sessions.length,research:rankingReport(s.protocols?.[latest?.cohort])};
+    health:s.health,queued:s.repair?.length,visited,accepted,failed,retry,latest,buffered:s.pending?.length ?? 0,sessions:sessions.length,research:rankingReport(s.protocols?.[latest?.cohort])};
 }

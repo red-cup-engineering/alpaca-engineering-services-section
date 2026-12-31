@@ -51,7 +51,7 @@ export function issuerEvidence(page,cik) {
     const [,name,query,reason]=channel;
     measures.push({tag,name,query,reason,rows:rows.slice(-25)});
   }
-  return {cik,issuer:page.data.entityName,source:page.id,received:page.at,latest,period:period+1,
+  return {cik,issuer:page.data.entityName,source:page.id,received:page.at,latest,history:history.slice(-25).map(({id,at,available,growth})=>({id,at,available,growth})),period:period+1,
     base:yearAgo.sales,baseId:yearAgo.id,measures};
 }
 

@@ -20,16 +20,15 @@ export function primaryReport(q,directory) {
   return {url,accession,published,form:r.form[i],directory:directory.id,sic:data.sic,industry:data.sicDescription};
 }
 
-// A mention supplies a question, not the sign of the effect. The direction
-// below defines the first of two opposing predictions for the later test.
+// Retain text and offsets. Estimate the direction from measurements.
 const exposures=[
-  ['interest rates',/\b(?:interest rates?|variable.rate debt|borrowing costs?)\b/iu,-1,'debt service'],
-  ['exchange rate',/\b(?:exchange rates?|foreign currency|currency fluctuations?)\b/iu,-1,'currency translation'],
-  ['consumer prices',/\b(?:inflation(?:ary)?|consumer prices?|rising costs?)\b/iu,-1,'pricing power'],
-  ['oil prices',/\b(?:crude oil|fuel prices?|fuel costs?|oil prices?)\b/iu,-1,'energy costs'],
-  ['employment',/\b(?:labor costs?|employment levels?|wage growth|labor market)\b/iu,-1,'labor costs'],
-  ['industrial production',/\b(?:manufacturing capacity|industrial production|production volumes?)\b/iu,1,'capacity utilization'],
-  ['retail sales',/\b(?:consumer spending|retail sales|consumer demand)\b/iu,1,'consumer demand']
+  ['interest rates',/\b(?:interest rates?|variable.rate debt|borrowing costs?)\b/iu,'debt service'],
+  ['exchange rate',/\b(?:exchange rates?|foreign currency|currency fluctuations?)\b/iu,'currency translation'],
+  ['consumer prices',/\b(?:inflation(?:ary)?|consumer prices?|rising costs?)\b/iu,'pricing power'],
+  ['oil prices',/\b(?:crude oil|fuel prices?|fuel costs?|oil prices?)\b/iu,'energy costs'],
+  ['employment',/\b(?:labor costs?|employment levels?|wage growth|labor market)\b/iu,'labor costs'],
+  ['industrial production',/\b(?:manufacturing capacity|industrial production|production volumes?)\b/iu,'capacity utilization'],
+  ['retail sales',/\b(?:consumer spending|retail sales|consumer demand)\b/iu,'consumer demand']
 ];
 const links=[
   ['supplier',/\b(?:suppliers?|supply chain|vendors?)\b/iu],
@@ -43,6 +42,10 @@ const links=[
 // An interest rate is also an input to asset prices. Only a passage
 // about the borrower's obligations can motivate a debt-service test.
 export function supportsExposure({name,quote}) {
+  if(/\b(?:(?:would|will|did|does|do|could) not (?:materially |significantly )?(?:impact|affect|increase|decrease|change)|no material (?:impact|effect|exposure)|not materially (?:affected|exposed)|immaterial impact)\b/iu.test(quote)) return false;
+  if(name==='consumer prices') return !/inflation reduction act|inflation.adjusted|hyperinflation|food security|climate change/iu.test(quote) &&
+    /cost|pricing|prices|customers|margin|demand|expenses/iu.test(quote);
+  if(name==='oil prices') return /fuel|gasoline|diesel/iu.test(quote) && !/jet fuel|aviation fuel/iu.test(quote);
   if(name==='interest rates') return /\b(?:borrowing costs?|interest expense|debt service|revolving (?:credit|facilit\w+)|borrowings|variable[- ]rate debt|refinanced debt|outstanding debt|debt obligations|debt financing|debt maturities|debt instruments|debt repayments|credit facilit\w+|pay interest)\b/iu.test(quote) &&
     !/\b(?:fixed.income|investments?|receivables?|fair value|discount rate|pension|market value|incremental borrowing rate|portfolio)\b/iu.test(quote);
   if(name==='exchange rate') return /\b(?:revenue\w*|sales|selling|earnings|translat\w+|constant.currency|operations|operating income|net income|net loss)\b/iu.test(quote);
@@ -55,33 +58,42 @@ export function readNarrative(page) {
   const body=html.split(/<body\b[^>]*>/iu)[1].split(/<\/body\s*>/iu)[0];
   const text=stripHtml(body.replace(/<ix:(header|hidden)\b[^>]*>[\s\S]*?<\/ix:\1>/giu,' '),html.length);
   requireValue(text.length>=1000,'short-document');
-  const found=new Map(),drivers=new Map();
+  const found=new Map(),drivers=new Map(),passages=new Map();
   let scanned=0;
   for(const match of text.matchAll(/[^\n]+/gu)) {
     const line=match[0];
     if(line.length<45) continue;
     scanned++;
-    for(const [name,pattern,sign,channel] of [...links,...exposures]) {
-      const hit=pattern.exec(line);
-      if(!hit) continue;
-      const split=line.lastIndexOf('. ',hit.index);
-      const first=Math.max(0,hit.index-145);
-      const start=Math.max(split<0?0:split+2,first?line.indexOf(' ',first)+1:0);
-      const stop=line.indexOf('. ',hit.index+hit[0].length);
-      const quote=line.slice(start,Math.min(stop<0?line.length:stop+1,hit.index+hit[0].length+210));
-      if(channel && !supportsExposure({name,quote})) {
-        if(name==='interest rates' && /portfolio|receivables?|investments?/iu.test(quote) && !found.has('asset valuation'))
-          found.set('asset valuation',{name:'asset valuation',quote,offset:match.index+start,score:1,mentions:1});
-        continue;
+    for(const [name,pattern,channel] of [...links,...exposures]) {
+      for(const hit of line.matchAll(new RegExp(pattern.source,'giu'))) {
+        const split=line.lastIndexOf('. ',hit.index);
+        const first=Math.max(0,hit.index-145);
+        const start=Math.max(split<0?0:split+2,first?line.indexOf(' ',first)+1:0);
+        const stop=line.indexOf('. ',hit.index+hit[0].length);
+        const quote=line.slice(start,Math.min(stop<0?line.length:stop+1,hit.index+hit[0].length+210));
+        if(channel && !supportsExposure({name,quote})) {
+          if(name==='interest rates' && /portfolio|receivables?|investments?/iu.test(quote) && !found.has('asset valuation'))
+            found.set('asset valuation',{name:'asset valuation',quote,offset:match.index+start,score:1,mentions:1});
+          continue;
+        }
+        const amount=quote.match(/(?:\$\s?[\d,.]+\s?(?:million|billion|thousand)?|\d+(?:\.\d+)?\s?%)/iu)?.[0];
+        const score=Number(Boolean(amount))*2+Number(/\b(?:increase|decline|impact|effect|revenue|sales|decrease|driven|due to|affected)\w*\b/iu.test(quote));
+        const group=channel?drivers:found,prior=group.get(name);
+        if(channel) {
+          const role=/hedg|offset|surcharge|pass.through|recover(?:ed|y)|mitigat|fixed.rate|price increases/iu.test(quote)?'offset':
+            /higher costs|increased|adverse|decrease|reduced|decline|pressure|unfavorable/iu.test(quote)?'pressure':'mention';
+          const key=name+'/'+role;
+          if(!passages.has(key)||passages.get(key).score<score) passages.set(key,{role,quote,offset:match.index+start,score});
+        }
+        const point={name,channel,quote,amount,offset:match.index+start,score};
+        group.set(name,{...(!prior || score>prior.score?point:prior),mentions:(prior?.mentions??0)+1});
       }
-      const amount=quote.match(/(?:\$\s?[\d,.]+\s?(?:million|billion|thousand)?|\d+(?:\.\d+)?\s?%)/iu)?.[0];
-      const score=Number(Boolean(amount))*2+Number(/\b(?:increase|decline|impact|effect|revenue|sales|decrease|driven|due to|affected)\w*\b/iu.test(quote));
-      const group=channel?drivers:found,prior=group.get(name);
-      const point={name,channel,sign,quote,amount,offset:match.index+start,score};
-      group.set(name,{...(!prior || score>prior.score?point:prior),mentions:(prior?.mentions??0)+1});
     }
   }
   const sorted=m=>[...m.values()].sort((a,b)=>b.score-a.score||b.mentions-a.mentions);
+  for(const d of drivers.values()) {
+    d.passages=['pressure','offset','mention'].map(role=>passages.get(d.name+'/'+role)).filter(Boolean);
+  }
   return {source:page.id,received:page.at,characters:text.length,scanned,drivers:sorted(drivers),links:sorted(found)};
 }
 

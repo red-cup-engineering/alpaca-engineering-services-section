@@ -30,11 +30,11 @@ test('US bars enforce symbol, exchange hours, uniqueness, receipt and OHLC bound
 test('failed sources do not abort a sweep or re-enter an earlier panel on restart',async()=>{
   const names=Array.from('ABCDEFGHIJKLMNOPQRSTUVWX');
   const catalog={rows:names.map((symbol,i)=>({symbol,cik:i+1,identity:'listing'+i,exchange:'Nasdaq'}))};
-  const daily={date,study:{previous:names.map(s=>['FIGI/'+s+'/XNGS',100])}};
+  const daily={date,study:{previous:names.map(s=>['FIGI/'+s+'/XNGS',1000])}};
   const calls=[];
   async function read(url) {
     const symbol=new URL(url).searchParams.get('symbol');
-    assert.ok(!calls.includes(symbol));
+    if(calls.includes(symbol)) return page(symbol);
     calls.push(symbol);
     if (calls.length%2===0) throw Error('timeout');
     return page(symbol);
@@ -44,10 +44,16 @@ test('failed sources do not abort a sweep or re-enter an earlier panel on restar
   assert.equal(first.failed,8);
   assert.deepEqual(first,await usBars(first,at+1000,catalog,daily,read));
   const next=await usBars(JSON.parse(JSON.stringify(first)),at+300000,catalog,daily,read);
-  assert.equal(next.latest.count,12*78);
+  assert.equal(next.latest.count,16*78);
+  assert.equal(next.health.recovered,4);
   assert.equal(next.visited,24);
   assert.equal(usReport(next).research.groups,8);
-  assert.equal((await usBars(next,at+7200000,catalog,daily,read)).sessions.length,1);
+  const repaired=await usBars(next,at+7200000,catalog,daily,read);
+  assert.equal(repaired.sessions.length,2);
+  assert.equal(repaired.health.recovered,12);
+  assert.equal(repaired.health.compared,24);
+  assert.equal(repaired.accepted,24);
+  assert.equal(repaired.sessions[0].id,next.sessions[0].id);
   assert.equal(calls.length,24);
 });
 
