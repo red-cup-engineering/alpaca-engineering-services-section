@@ -1,0 +1,78 @@
+import { stripHtml } from '@red-cup-engineering/web-source-acquisition-engine/document-text';
+import { secOrigin,directoryOrigin } from './economic-drivers.mjs';
+
+const requireValue=(v,reason)=>{if(!v) throw Error(reason);};
+
+// Match the exact report behind the original estimate, even if the directory
+// now contains amendments or the next quarter. Never follow document links.
+export function primaryReport(q,directory) {
+  const [period,accession]=q.filing.split('/');
+  const data=directory.data,r=data.filings?.recent;
+  requireValue(Number.isSafeInteger(q.cik) && q.cik>0 && Number(data.cik)===q.cik &&
+    /^\d{10}-\d{2}-\d{6}$/u.test(accession) && Date.parse(period)===q.end,'issuer-mismatch');
+  const i=r.accessionNumber.indexOf(accession);
+  requireValue(i>=0 && r.accessionNumber.lastIndexOf(accession)===i && r.reportDate[i]===period &&
+    ['10-K','10-Q'].includes(r.form[i]),'filing-mismatch');
+  const name=r.primaryDocument[i],published=Date.parse(r.acceptanceDateTime[i]);
+  requireValue(/^[a-z0-9][a-z0-9_-]{0,160}\.html?$/iu.test(name) && published>=q.end &&
+    published<=q.at && published<=directory.at,'invalid-filing-date-or-path');
+  const url=directoryOrigin+'/Archives/edgar/data/'+q.cik+'/'+accession.replaceAll('-','')+'/'+name;
+  return {url,accession,published,form:r.form[i],directory:directory.id,sic:data.sic,industry:data.sicDescription};
+}
+
+// A mention supplies a question, not the sign of the effect. The direction
+// below defines the first of two opposing predictions for the later test.
+const exposures=[
+  ['interest rates',/\b(?:interest rates?|variable.rate debt|borrowing costs?)\b/iu,-1,'debt service'],
+  ['exchange rate',/\b(?:exchange rates?|foreign currency|currency fluctuations?)\b/iu,-1,'currency translation'],
+  ['consumer prices',/\b(?:inflation(?:ary)?|consumer prices?|rising costs?)\b/iu,-1,'pricing power'],
+  ['oil prices',/\b(?:crude oil|fuel prices?|fuel costs?|oil prices?)\b/iu,-1,'energy costs'],
+  ['employment',/\b(?:labor costs?|employment levels?|wage growth|labor market)\b/iu,-1,'labor costs'],
+  ['industrial production',/\b(?:manufacturing capacity|industrial production|production volumes?)\b/iu,1,'capacity utilization'],
+  ['retail sales',/\b(?:consumer spending|retail sales|consumer demand)\b/iu,1,'consumer demand']
+];
+const links=[
+  ['supplier',/\b(?:suppliers?|supply chain|vendors?)\b/iu],
+  ['customer',/\b(?:customers?|distributors?|subscribers?)\b/iu],
+  ['competition',/\b(?:competitors?|competition|competitive pressure)\b/iu],
+  ['geography',/\b(?:China|Europe|Asia|Latin America|international sales)\b/iu],
+  ['capacity',/\b(?:capacity|facilities|factories)\b/iu],
+  ['financing',/\b(?:revolving credit|borrowings|long.term debt)\b/iu]
+];
+
+export function readNarrative(page) {
+  const html=page.data.toString('utf8');
+  requireValue(html.length<=16*1024*1024 && /<body\b/iu.test(html) && /<\/body\s*>/iu.test(html),'incomplete-document');
+  const body=html.split(/<body\b[^>]*>/iu)[1].split(/<\/body\s*>/iu)[0];
+  const text=stripHtml(body.replace(/<ix:(header|hidden)\b[^>]*>[\s\S]*?<\/ix:\1>/giu,' '),html.length);
+  requireValue(text.length>=1000,'short-document');
+  const found=new Map(),drivers=new Map();
+  let scanned=0;
+  for(const match of text.matchAll(/[^\n]+/gu)) {
+    const line=match[0];
+    if(line.length<45) continue;
+    scanned++;
+    for(const [name,pattern,sign,channel] of [...links,...exposures]) {
+      const hit=pattern.exec(line);
+      if(!hit) continue;
+      const left=Math.max(line.lastIndexOf('. ',hit.index)+2,hit.index-145,0);
+      const start=left===1?0:left;
+      const quote=line.slice(start,hit.index+hit[0].length+190);
+      const amount=quote.match(/(?:\$\s?[\d,.]+\s?(?:million|billion|thousand)?|\d+(?:\.\d+)?\s?%)/iu)?.[0];
+      const score=Number(Boolean(amount))*2+Number(/\b(?:increase|decline|impact|effect|revenue|sales|decrease|driven|due to|affected)\w*\b/iu.test(quote));
+      const group=channel?drivers:found,prior=group.get(name);
+      const point={name,channel,sign,quote,amount,offset:match.index+start,score};
+      group.set(name,{...(!prior || score>prior.score?point:prior),mentions:(prior?.mentions??0)+1});
+    }
+  }
+  const sorted=m=>[...m.values()].sort((a,b)=>b.score-a.score||b.mentions-a.mentions);
+  return {source:page.id,received:page.at,characters:text.length,scanned,drivers:sorted(drivers),links:sorted(found)};
+}
+
+export async function acquireReport(q,read) {
+  const page=await read(secOrigin+'/submissions/CIK'+String(q.cik).padStart(10,'0')+'.json');
+  const report=primaryReport(q,page);
+  const full=await read(report.url,'bytes');
+  requireValue(full.at>=page.at && full.at<q.market.close,'late-filing');
+  return {...report,...readNarrative(full)};
+}

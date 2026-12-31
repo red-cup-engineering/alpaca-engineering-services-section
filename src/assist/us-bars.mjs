@@ -20,7 +20,11 @@ export function parseBars(page,symbol) {
   let last=0;
   for(let i=0;i<n;i++) {
     const start=x.timestamp[i]*1000;
-    check(Number.isSafeInteger(x.timestamp[i]) && start%step===0 && start>last && start<=page.at);
+    check(Number.isSafeInteger(x.timestamp[i]) && start>last && start<=page.at);
+    // A terminal live tick is not a five-minute candle. Never round it
+    // into the grid or discard the completed session that precedes it.
+    if(i===n-1 && start%step!==0) continue;
+    check(start%step===0);
     last=start;
     if (start+step>page.at || start<page.at-7*day) continue;
     const parts=Object.fromEntries(clock.formatToParts(start).map(p=>[p.type,p.value]));
@@ -88,9 +92,12 @@ export async function readBars(read,symbol,date) {
 // A sweep visits each issuer once, in fund order. Freeze the universe
 // until the next trading date and never add a late name to a scored batch.
 export async function usBars(prior,at,catalog,daily,read,observe) {
-  if (prior?.retry>at) return prior;
+  if (prior?.retry>at && (daily?.latest??daily?.date)===prior.date) return prior;
   const names=matchedListings(catalog,daily);
-  const date=daily?.date;
+  // Freeze the most recent known constituency. The venue calendar
+  // can advance before publication of the next holdings snapshot.
+  const date=daily?.latest??daily?.date;
+  if(!(daily?.date<=date && at-Date.parse(daily.date)<7*day)) return {...prior,status:'Waiting for matching listings',retry:at+step};
   const fresh=names.length>=8 && at-Date.parse(date)<7*day && at>=Date.parse(date);
   if (!fresh) return {...prior,status:'Waiting for matching listings',retry:at+step};
   const s=structuredClone(prior ?? {sessions:[],sweeps:0});
@@ -98,6 +105,9 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
   if (date===s.date && s.remaining && !s.remaining.length) return {...s,retry:at+3600000};
   if (date!==s.date || !s.remaining) {
     s.remaining=names;
+    s.membership=daily.date;
+    s.universeSource=daily.id;
+    s.exclusions={};
     s.cohort=0;
     s.protocols ??= {};
     s.date=date;
@@ -109,6 +119,7 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
   const current=new Map(names.map(r=>[r.symbol,r.key]));
   const batch=s.remaining.splice(0,16);
   s.checked=at;
+  s.exclusions??={};
   s.failed=0;
   for(const item of batch) {
     s.visited++;
@@ -118,7 +129,11 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
       observe?.({...sheet,symbol:item.symbol});
       s.pending.push({...item,...sheet});
       s.accepted++;
-    } catch { s.failed++; }
+    } catch(error) {
+      s.failed++;
+      const reason=['invalid-us-bars','missing-date'].includes(error.message)?error.message:'request failed';
+      s.exclusions[reason]=(s.exclusions[reason]??0)+1;
+    }
   }
   s.retry=at+(s.remaining.length ? 4*60000 : 3600000);
   s.status='Collecting a cross section';
@@ -155,6 +170,6 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
 export function usReport(s) {
   if (!s) return;
   const {latest,checked,date,universe,visited,accepted,failed,retry,status,sessions=[]}=s;
-  return {source:'StocksScores · US listings · USD · five-minute OHLCV',status,date,checked,universe,
+  return {source:'StocksScores · US listings · USD · five-minute OHLCV',status,date,checked,universe,membership:s.membership,exclusions:s.exclusions,
     visited,accepted,failed,retry,latest,buffered:s.pending?.length ?? 0,sessions:sessions.length,research:rankingReport(s.protocols?.[latest?.cohort])};
 }

@@ -50,3 +50,17 @@ test('failed sources do not abort a sweep or re-enter an earlier panel on restar
   assert.equal((await usBars(next,at+7200000,catalog,daily,read)).sessions.length,1);
   assert.equal(calls.length,24);
 });
+
+test('holdings delayed one session do not suppress newer bars or move a terminal tick onto the grid',async()=>{
+  const names=Array.from('ABCDEFGHIJKL'),catalog={rows:names.map((symbol,i)=>({symbol,cik:i+1,identity:'listing'+i,exchange:'Nasdaq'}))};
+  const daily={date:'2026-12-28',latest:date,id:'prior',study:{previous:names.map(s=>['FIGI/'+s+'/XNGS',100])}};
+  const s=await usBars({date:daily.date,retry:at+300000,sessions:[],sweeps:0},at,catalog,daily,async url=>{
+    const packet=page(new URL(url).searchParams.get('symbol'));
+    packet.data['5m'].timestamp[79]++;
+    return packet;
+  });
+  assert.equal(s.membership,daily.date);
+  assert.equal(s.date,date);
+  assert.equal(s.accepted,12);
+  assert.equal(s.latest.count,12*78);
+});

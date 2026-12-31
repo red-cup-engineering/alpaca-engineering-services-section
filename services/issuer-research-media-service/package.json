@@ -4,6 +4,7 @@
   "private": false,
   "type": "module",
   "exports": {
+    "./primary-document": "./src/primary-document.mjs",
     ".": "./src/evidence-packet.mjs",
     "./src/evidence-packet.mjs": "./src/evidence-packet.mjs",
     "./revenue-reconciliation": "./src/issuer-revenue-reconciliation.mjs",
@@ -22,6 +23,7 @@
     "directory": "services/issuer-research-media-service"
   },
   "dependencies": {
+    "@red-cup-engineering/web-source-acquisition-engine": "^0.0.17",
     "@red-cup-engineering/computer-code-engine": "^0.1.0",
     "@red-cup-engineering/computer-content-address-engineering-services-section": "^0.3.0",
     "@red-cup-engineering/computer-data-engineering-services-section": "^0.7.4",
