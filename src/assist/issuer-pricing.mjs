@@ -102,7 +102,7 @@ export async function stockInvestigations(previous,pages,daily,frames,catalog,at
     try {actual=await getQuote(read,symbol,item.key);} catch {s.failures++;}
     const book=actual??{at:page.at,rule:item.key,quoted:false,bid:0,ask:0,session:'unavailable',source:anchor.source};
     const midpoint=book.quoted?(book.bid+book.ask)/(2*unit):anchor.mark;
-    const market={...anchor,...book,anchorSource:anchor.source,asset:symbol,key:cik+'/'+e.period,
+    const market={...anchor,...book,anchorSource:anchor.source,ticker:symbol,asset:symbol,key:cik+'/'+e.period,
       mid:midpoint,period:e.period,subject,estimates,identity:item.key.split('/')[0],
       hurdle:(midpoint/anchor.reference-1)*(1+e.latest.growth),close:page.at+170*day};
     market.at=Math.max(market.at,estimates?.received??0,daily.received??0);
