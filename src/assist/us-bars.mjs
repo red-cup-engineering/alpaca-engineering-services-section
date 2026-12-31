@@ -37,6 +37,34 @@ export function parseBars(page,symbol) {
   return bars;
 }
 
+export function barChanges({id,symbol,bars}) {
+  return bars.slice(1).flatMap((r,i)=>r.slot===bars[i].slot+1 && r.at===bars[i].at+step ?
+    [{session:'regular',source:id,key:symbol,at:r.at,bps:10000*(r.close/bars[i].close-1)}]:[]);
+}
+
+// Seed the reserve once from completed public bars already in this
+// journal. Use the recorded receipt clock and never re-request a price.
+export function archivedChanges(earlierSamples,at) {
+  if(!earlierSamples) return [];
+  const changes=[],seen=new Set();
+  for(const sample of [...earlierSamples()].reverse()) {
+    for(const p of sample.pages) {
+      if(p.failed || p.at>=at || !p.url.startsWith(barOrigin+'/api/analysis/technical?')) continue;
+      const symbol=new URL(p.url).searchParams.get('symbol');
+      if(!/^[A-Z]{1,5}$/u.test(symbol) || seen.has(symbol)) continue;
+      const data=sample.decode(p);
+      let bars;
+      try {bars=parseBars({data,at:p.at},symbol).filter(b=>at-b.at<7*day);}
+      catch {continue;}
+      if(!bars.length) continue;
+      seen.add(symbol);
+      changes.push(...barChanges({symbol,id:p.id,bars}));
+      if(changes.length>=1024) return changes.slice(0,1024);
+    }
+  }
+  return changes;
+}
+
 export function matchedListings(catalog,daily) {
   const listings=new Map(),seen=new Set(),names=[];
   for(const r of catalog?.rows ?? []) listings.set(r.symbol,listings.has(r.symbol)?null:r);
@@ -87,7 +115,7 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
     if (current.get(item.symbol)!==item.key) { s.failed++; continue; }
     try {
       const sheet=await readBars(read,item.symbol,date);
-      observe?.(sheet);
+      observe?.({...sheet,symbol:item.symbol});
       s.pending.push({...item,...sheet});
       s.accepted++;
     } catch { s.failed++; }

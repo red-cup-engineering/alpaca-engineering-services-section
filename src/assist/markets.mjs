@@ -11,7 +11,7 @@ import { observe, portfolioReport } from '@red-cup-engineering/financial-brokera
 import { rankingReport, refreshChallenger, researchHypotheses } from '@red-cup-engineering/financial-brokerage-engine/ranking';
 import { archivedStocks, issuerPanel, dailyStocks,stockReport,fundOrigin } from './daily-stocks.mjs';
 import { intradayStocks, intradayReport, stockOrigins, stockRedirect } from './intraday.mjs';
-import { usBars, usReport, barOrigin } from './us-bars.mjs';
+import { usBars, usReport, barOrigin, barChanges, archivedChanges } from './us-bars.mjs';
 import { insiderFilings,filingReport } from './insider-filings.mjs';
 import { settlementPrices } from './settlement-prices.mjs';
 import { issuerReturns } from './issuer-returns.mjs';
@@ -252,11 +252,12 @@ async function sample({ read, state, catalog, feeds, research, at, earlierSample
     result.revenue=await revenueStudy(state?.revenue,catalog,result.daily,at,read,row=>pages.push(row));
     result.discovery=await issuerDrivers(state?.discovery,pages,result.rates.frames,catalog,result.daily,at,read);
     result.investigations=await stockInvestigations(state?.investigations,pages,result.daily,result.rates.frames,catalog,at,read);
-    result.us=await usBars(state?.us,at,catalog,result.daily,read,({bars,id})=>{
-      const changes=bars.slice(1).flatMap((r,i)=>r.slot===bars[i].slot+1 ?
-        [{session:'regular',source:id,at:r.at,bps:10000*(r.close/bars[i].close-1)}]:[]);
-      observeLiquidity(result.investigations,changes);
-    });
+    if(!result.investigations.seeded) {
+      observeLiquidity(result.investigations,archivedChanges(earlierSamples,at));
+      result.investigations.seeded=true;
+    }
+    result.us=await usBars(state?.us,at,catalog,result.daily,read,
+      sheet=>observeLiquidity(result.investigations,barChanges(sheet)));
     if (result.us.failed) result.gaps.push({stream:'US five-minute bars',reason:result.us.failed+' unavailable',retryAfter:result.us.retry});
   }
   if (feeds.intraday) {

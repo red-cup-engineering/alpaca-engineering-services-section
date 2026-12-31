@@ -60,7 +60,7 @@ export function repricing(daily,frames,item) {
 }
 
 export async function stockInvestigations(previous,pages,daily,frames,catalog,at,read) {
-  const s=resumeInquiries(previous);
+  const s=resumeInquiries(previous,at);
   await followTopic(s,at,read);
   const due=s.pending.find(q=>q.next<=at);
   if(due) {
