@@ -1,5 +1,5 @@
 import { factsUrl,issuerEvidence,subsequentFiling } from '@red-cup-engineering/issuer-research-media-service/economic-drivers';
-import { testValue,observeExperiment,calibrate,propose,followTopic,resumeInquiries,settle } from '@red-cup-engineering/financial-brokerage-engine/investigations';
+import { observePolicies,testValue,observeExperiment,calibrate,propose,followTopic,resumeInquiries,settle } from '@red-cup-engineering/financial-brokerage-engine/investigations';
 import { unit } from '@red-cup-engineering/financial-brokerage-engine/experiment';
 
 export const pricingOrigin='https://api.nasdaq.com';
@@ -86,6 +86,7 @@ export async function checkedQuote(q,catalog,read,chart) {
 export async function stockInvestigations(previous,pages,daily,frames,catalog,at,read,archive,chart) {
   const s=resumeInquiries(previous,at);
   await followTopic(s,at,read,archive);
+  if(chart) await observePolicies(s,at,read,archive,q=>checkedQuote(q,catalog,read,chart),regularWindow(at),daily);
   if(chart) await testValue(s,at,q=>checkedQuote(q,catalog,read,chart),regularWindow(at));
   for(const q of s.pending.filter(q=>q.screen && q.external && !q.external.exit &&
     (!q.external.execution || q.external.execution.entered)).sort((a,b)=>Number(!a.external.plan)-Number(!b.external.plan)||

@@ -1,5 +1,6 @@
+import { fundOrigin,volumeOrigin } from '@red-cup-engineering/financial-brokerage-engine/equity-evidence';
 import {inquiryReport,indexOrigin,catalogOrigin,labor,philadelphia,observeLiquidity} from '@red-cup-engineering/financial-brokerage-engine/investigations';
-import { currentStocks, minutePrices, volumeOrigin, stockReportWithVolume } from './current-stocks.mjs';
+import { currentStocks, minutePrices, stockReportWithVolume } from './current-stocks.mjs';
 import {stockInvestigations,pricingOrigin} from './issuer-pricing.mjs';
 import { issuerDrivers } from './issuer-drivers.mjs';
 import { researchReport } from '@red-cup-engineering/financial-brokerage-engine/source-research';
@@ -10,7 +11,7 @@ import { fit, unit, digest } from '@red-cup-engineering/financial-brokerage-engi
 import { observe, portfolioReport } from '@red-cup-engineering/financial-brokerage-engine/portfolio';
 
 import { rankingReport, refreshChallenger, researchHypotheses } from '@red-cup-engineering/financial-brokerage-engine/ranking';
-import { archivedStocks, issuerPanel, dailyStocks,stockReport,fundOrigin } from './daily-stocks.mjs';
+import { archivedStocks, issuerPanel, dailyStocks,stockReport } from './daily-stocks.mjs';
 import { intradayStocks, intradayReport, stockOrigins, stockRedirect } from './intraday.mjs';
 import { usBars, usReport, barOrigin, barChanges, archivedChanges } from './us-bars.mjs';
 import { insiderFilings,filingReport } from './insider-filings.mjs';

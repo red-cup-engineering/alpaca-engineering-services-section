@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { alpacaMarkets } from '../../src/assist/markets.mjs';
-import { archivedStocks, issuerPanel, dailyStocks, sessions, stockFrame } from '../../src/assist/daily-stocks.mjs';
+import { sessions,stockFrame } from '@red-cup-engineering/financial-brokerage-engine/equity-evidence';
+import { archivedStocks, issuerPanel, dailyStocks } from '../../src/assist/daily-stocks.mjs';
 
 const day=86400000;
 const dates=Array.from({ length:64 },(_,i)=>new Date(Date.UTC(2026,0,i+1)).toISOString().slice(0,10));

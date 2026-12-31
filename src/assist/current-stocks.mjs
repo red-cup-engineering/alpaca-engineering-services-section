@@ -5,38 +5,7 @@ import { matchedListings } from './us-bars.mjs';
 const minute=60000,day=86400000;
 const requireData=ok=>{if(!ok) throw Error('invalid-stock-chart');};
 
-export const volumeOrigin='https://cdn.finra.org';
-
-// FINRA reports transactions at its facilities. This is a separate daily
-// measurement, never consolidated intraday volume or short interest.
-export function reportedVolume(page,date) {
-  const lines=page.data.toString('utf8').trim().split(/\r?\n/u);
-  requireData(lines.shift()==='Date|Symbol|ShortVolume|ShortExemptVolume|TotalVolume|Market');
-  const n=Number(lines.pop());
-  requireData(lines.length===n && n>0 && n<=100000 && Date.parse(date)<page.at);
-  const volumes=new Map();
-  for(const line of lines) {
-    const [stamp,symbol,short,exempt,total,market]=line.split('|');
-    requireData(stamp===date.replaceAll('-','') && symbol && market &&
-      [short,exempt,total].every(v=>/^\d{1,14}(?:\.\d{1,6})?$/u.test(v)) &&
-      Number(short)<=Number(total) && Number(exempt)<=Number(total) && !volumes.has(symbol));
-    volumes.set(symbol,Number(total));
-  }
-  return volumes;
-}
-
-async function dailyVolume(previous,date,at,names,read) {
-  if(previous?.date===date && (previous.source || previous.retry>at)) return previous;
-  if(!/^\d{4}-\d{2}-\d{2}$/u.test(date) || Date.parse(date)+day>at || at-Date.parse(date)>7*day) return;
-  try {
-    const page=await read(volumeOrigin+'/equity/regsho/daily/CNMSshvol'+date.replaceAll('-','')+'.txt','bytes');
-    const volumes=reportedVolume(page,date);
-    const matched=names.filter(r=>volumes.has(r.symbol)).map(r=>[r.key,volumes.get(r.symbol)]);
-    requireData(matched.length);
-    return {date,source:page.id,received:page.at,matched};
-  } catch {return {date,retry:at+60*minute};}
-}
-
+import { dailyVolume } from '@red-cup-engineering/financial-brokerage-engine/equity-evidence';
 export function stockReportWithVolume(lab) {
   if(!lab) return;
   const {volume,...stream}=lab;
