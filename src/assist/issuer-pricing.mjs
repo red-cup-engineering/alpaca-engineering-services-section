@@ -6,20 +6,20 @@ export const pricingOrigin='https://api.nasdaq.com';
 const day=86400000;
 const eastern=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hourCycle:'h23',
   hour:'2-digit',minute:'2-digit',weekday:'short',year:'numeric',month:'2-digit',day:'2-digit'});
-function tradeTime(text) {
+export const easternParts=ms=>Object.fromEntries(eastern.formatToParts(ms).map(p=>[p.type,p.value]));
+export function tradeTime(text) {
   const m=/^([A-Z][a-z]{2} \d{1,2}, \d{4} \d{1,2}:\d{2} [AP]M) ET$/u.exec(text);
   if(!m) return;
   const utc=Date.parse(m[1]+' UTC');
   if(!Number.isSafeInteger(utc)) return;
-  const parts=ms=>Object.fromEntries(eastern.formatToParts(ms).map(p=>[p.type,p.value]));
   return [4,5].map(offset=>utc+offset*3600000).find(t=>{
-    const p=parts(t);
+    const p=easternParts(t);
     return Date.UTC(+p.year,+p.month-1,+p.day,+p.hour,+p.minute)===utc;
   });
 }
-function regularWindow(time) {
+export function regularWindow(time) {
   if(!Number.isSafeInteger(time)) return false;
-  const parts=Object.fromEntries(eastern.formatToParts(time).map(p=>[p.type,p.value]));
+  const parts=easternParts(time);
   const minute=Number(parts.hour)*60+Number(parts.minute);
   return !['Sat','Sun'].includes(parts.weekday) && minute>=570 && minute<960;
 }
@@ -70,9 +70,9 @@ export function repricing(daily,frames,item) {
     sessions:earlier?5:0,source:daily.id};
 }
 
-export async function stockInvestigations(previous,pages,daily,frames,catalog,at,read) {
+export async function stockInvestigations(previous,pages,daily,frames,catalog,at,read,archive) {
   const s=resumeInquiries(previous,at);
-  await followTopic(s,at,read);
+  await followTopic(s,at,read,archive);
   for(const q of s.pending.filter(q=>q.screen && q.external && !q.external.exit &&
     (!q.external.execution || q.external.execution.entered)).sort((a,b)=>Number(!a.external.plan)-Number(!b.external.plan)||
       (a.marketCheck??0)-(b.marketCheck??0)).slice(0,3)) {

@@ -57,12 +57,53 @@ export function supportsExposure({name,quote}) {
   return true;
 }
 
-export function readNarrative(page) {
+function visibleReport(page) {
   const html=page.data.toString('utf8');
   requireValue(html.length<=16*1024*1024 && /<body\b/iu.test(html) && /<\/body\s*>/iu.test(html),'incomplete-document');
   const body=html.split(/<body\b[^>]*>/iu)[1].split(/<\/body\s*>/iu)[0];
   const text=stripHtml(body.replace(/<ix:(header|hidden)\b[^>]*>[\s\S]*?<\/ix:\1>/giu,' '),html.length);
   requireValue(text.length>=1000,'short-document');
+  return text;
+}
+
+const generic=new Set(('total other change amount value asset current noncurrent increase decrease operating net loss income cost expense benefit financial related period due year ended quarter result cash flow activity used provided primarily adjustment payment charge tax deferred portion accrued sale revenue additional market fair investment').split(' '));
+const terms=value=>new Set((value.replace(/([a-z])([A-Z])/gu,'$1 $2').toLowerCase().match(/[a-z]{4,}/gu)??[])
+  .map(t=>t.replace(/ies$/u,'y').replace(/s$/u,'')).filter(t=>!generic.has(t)));
+
+// Keep the exact sentence, source and matched word. A match suggests a
+// proxy for testing. It does not establish that a reported cause is true.
+export function causalPassages(page,fields) {
+  const text=visibleReport(page);
+  const clauses=[];
+  for(const match of text.matchAll(/[^\n.!?]+(?:\.\d+[^\n.!?]*)*/gu)) {
+    const quote=match[0].trim();
+    if(quote.length<55||quote.length>620||/\b(?:not|could|may|would|might|anticipated|expected|if|potentially)\b/iu.test(quote)) continue;
+    const link=/\b(?:driven by|due to|resulting from|because of|as a result of|primarily attributable to|reflecting|offset by|resulted in|led to|contributed to)\b/iu.exec(quote);
+    if(!link || link.index<10 || quote.length-link.index-link[0].length<9) continue;
+    const left=quote.slice(0,link.index).trim(),right=quote.slice(link.index+link[0].length).trim();
+    const active=/^(?:resulted in|led to|contributed to)$/iu.test(link[0]);
+    const [cause,effect]=active?[left,right]:[right,left];
+    clauses.push({quote,cause,effect,offset:match.index+match[0].indexOf(quote),source:page.id});
+    if(clauses.length>=180) break;
+  }
+  const signatures=fields.map(f=>({tag:f.tag,words:terms(f.label+' '+f.tag)}));
+  const hits=new Map();
+  for(const c of clauses) {
+    for(const side of ['cause','effect']) {
+      const tokens=terms(c[side]);
+      for(const {tag,words} of signatures) {
+        const common=[...words].filter(t=>tokens.has(t));
+        if(!common.length || common.length*3<words.size) continue;
+        const score=(side==='cause'?3:0)+common.length+common.length/words.size;
+        if((hits.get(tag)?.score??0)<score) hits.set(tag,{...c,common,side,score});
+      }
+    }
+  }
+  return hits;
+}
+
+export function readNarrative(page) {
+  const text=visibleReport(page);
   const found=new Map(),drivers=new Map(),passages=new Map();
   let scanned=0;
   for(const match of text.matchAll(/[^\n]+/gu)) {

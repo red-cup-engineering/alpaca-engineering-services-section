@@ -69,3 +69,51 @@ export function driverPanel(list,events,at) {
       ...(next && {labelAt:next.available,target:next.growth-r.growth})};
   });
 }
+
+// Period amounts must come from the original accession. Quarter four
+// subtracts the other three standalone amounts from the annual total.
+function amounts(facts,events,at) {
+  const sums=new Map();
+  for(const f of facts) {
+    if(!f.start || !original(f,at)) continue;
+    const days=(Date.parse(f.end)-Date.parse(f.start))/day+1;
+    if(!(f.form==='10-K'?days>=330 && days<=380:days>=70 && days<=110)) continue;
+    const key=f.end+'/'+f.accn;
+    sums.set(key,sums.has(key)&&sums.get(key)!==f.val?null:f.val);
+  }
+  return events.map(r=>{
+    const n=sums.get(r.id);
+    if(!r.components || !Number.isFinite(n)) return n;
+    const interim=r.components.map(id=>sums.get(id));
+    if(interim.every(Number.isFinite)) return n-interim.reduce((a,b)=>a+b,0);
+  });
+}
+
+// Search actual USD concepts, including previously unseen names. Keep
+// stocks and flows distinct. Express movement as year-over-year change
+// in share of assets, in percentage points, to reduce seasonality.
+export function statementPanel(page,cik,filing,wanted) {
+  const all=reports(page,cik);
+  const end=all.findIndex(r=>r.id===filing);
+  if(end<21) return;
+  const history=all.slice(end-21,end+3);
+  if(history.some((r,i)=>i && (r.available<=history[i-1].available ||
+    Math.abs((r.at-history[i-1].at)/day-91)>18))) return;
+  const fields=[];
+  for(const [tag,f] of Object.entries(page.data.facts['us-gaap'])) {
+    if(wanted && !wanted.includes(tag)) continue;
+    const list=f.units?.USD;
+    if(!Array.isArray(list)||list.length<22||!/^[A-Z][A-Za-z0-9]{2,145}$/u.test(tag)||
+      tag==='Assets'||tags.includes(tag)) continue;
+    const instant=balance(list,page.at);
+    const stock=instant.has(history[21].id);
+    const raw=stock?history.map(r=>instant.get(r.id)):amounts(list,history,page.at);
+    if(!raw.slice(0,22).every(Number.isFinite)) continue;
+    const ratios=raw.map((x,i)=>Number.isFinite(x)?100*x/history[i].assets:null);
+    const values=ratios.slice(4).map((v,i)=>v===null||ratios[i]===null?null:v-ratios[i]);
+    if(!wanted && new Set(values.slice(0,10)).size<5) continue;
+    const label=typeof f.label==='string'&&f.label.length<110?f.label:tag.replace(/([a-z])([A-Z])/gu,'$1 $2');
+    fields.push({tag,label,kind:stock?'balance':'quarterly amount',values});
+  }
+  return {fields,events:history.slice(4).map(({id,available,at,growth})=>({id,available,at,growth}))};
+}

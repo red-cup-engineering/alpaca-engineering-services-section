@@ -1,4 +1,5 @@
 import {inquiryReport,indexOrigin,catalogOrigin,labor,philadelphia,observeLiquidity} from '@red-cup-engineering/financial-brokerage-engine/investigations';
+import { currentStocks } from './current-stocks.mjs';
 import {stockInvestigations,pricingOrigin} from './issuer-pricing.mjs';
 import { issuerDrivers } from './issuer-drivers.mjs';
 import { researchReport } from '@red-cup-engineering/financial-brokerage-engine/source-research';
@@ -179,7 +180,7 @@ export function quotes(packet, selected, crypto) {
   }
   return out;
 }
-async function sample({ read, state, catalog, feeds, research, at, earlierSamples }) {
+async function sample({ read, state, catalog, feeds, research, at, earlierSamples, archive }) {
   const result = { crypto:state?.crypto ?? null, stocks:state?.stocks ?? null,
     equityFeed:'No deployment stock feed', gaps:[] };
   async function collect(stream, work) {
@@ -251,11 +252,12 @@ async function sample({ read, state, catalog, feeds, research, at, earlierSample
     const pages=[];
     result.revenue=await revenueStudy(state?.revenue,catalog,result.daily,at,read,row=>pages.push(row));
     result.discovery=await issuerDrivers(state?.discovery,pages,result.rates.frames,catalog,result.daily,at,read);
-    result.investigations=await stockInvestigations(state?.investigations,pages,result.daily,result.rates.frames,catalog,at,read);
+    result.investigations=await stockInvestigations(state?.investigations,pages,result.daily,result.rates.frames,catalog,at,read,archive);
     if(!result.investigations.seeded) {
       observeLiquidity(result.investigations,archivedChanges(earlierSamples,at));
       result.investigations.seeded=true;
     }
+    result.currentStocks=await currentStocks(state?.currentStocks,at,catalog,result.daily,read);
     result.us=await usBars(state?.us,at,catalog,result.daily,read,
       sheet=>observeLiquidity(result.investigations,barChanges(sheet)));
     if (result.us.failed) result.gaps.push({stream:'US five-minute bars',reason:result.us.failed+' unavailable',retryAfter:result.us.retry});
@@ -281,7 +283,7 @@ function report({ catalog, state }) {
     selection: catalog?.rows.filter(r => r.forecast > 0 && /^[A-Z]{1,5}$/u.test(r.symbol))
       .sort((a,b) => b.sales - a.sales || a.cik - b.cik).slice(0,32)
       .map(({ symbol, cik, forecast, filing, identity, observedAt }) => ({ symbol, cik, forecast, filing, identity, observedAt })),
-    investigations:inquiryReport(state?.investigations),discoveryResearch:researchReport(state?.discovery),economics:economicReport(state?.rates),revenue:revenueReport(state?.revenue),us:usReport(state?.us),intraday:intradayReport(state?.intraday),stockStudy:stockReport(state?.daily), ranking:rankingReport(state?.daily?.study),
+    investigations:inquiryReport(state?.investigations),discoveryResearch:researchReport(state?.discovery),economics:economicReport(state?.rates),revenue:revenueReport(state?.revenue),currentStocks:state?.currentStocks,us:usReport(state?.us),intraday:intradayReport(state?.intraday),stockStudy:stockReport(state?.daily), ranking:rankingReport(state?.daily?.study),
     settlements:state?.settlements,filings:filingReport(state?.filings),
     returns:state?.issuers && { start:state.issuers.cohort?.at, count:state.issuers.cohort?.names.length,
       last:state.issuers.last,retryAt:state.issuers.retryAt },

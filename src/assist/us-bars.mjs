@@ -94,29 +94,6 @@ export async function readBars(read,symbol,date) {
   return {...window,bars};
 }
 
-// Between historical sweeps, check a rotating sample independently of the
-// fund's publication schedule. Never feed partial sessions to the replay.
-async function checkDelay(s,names,at,read) {
-  const p=Object.fromEntries(clock.formatToParts(at).map(p=>[p.type,p.value]));
-  const minute=Number(p.hour)*60+Number(p.minute);
-  if(['Sat','Sun'].includes(p.weekday)||minute<575||minute>=990) return {...s,retry:at+step};
-  const delay={at,checks:[],timely:0,cursor:s.delay?.cursor??0};
-  for(let i=0;i<4;i++) {
-    const {symbol,key}=names[delay.cursor%names.length];
-    delay.cursor=(delay.cursor+1)%names.length;
-    const check={symbol,key};
-    delay.checks.push(check);
-    try {
-      const {id,received,bars}=await readWindow(read,symbol);
-      if(received<at) throw Error('stale-receipt');
-      const bar=bars.at(-1);
-      Object.assign(check,{id,received,bar,age:received-bar.at});
-      if(check.age<=2*step) delay.timely++;
-    } catch {check.missing=true;}
-  }
-  return {...s,delay,retry:at+step,failed:0};
-}
-
 // A sweep visits each issuer once, in fund order. Freeze the universe
 // until the next trading date and never add a late name to a scored batch.
 export async function usBars(prior,at,catalog,daily,read,observe) {
@@ -130,7 +107,7 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
   if (!fresh) return {...prior,status:'Waiting for matching listings',retry:at+step};
   const s=structuredClone(prior ?? {sessions:[],sweeps:0});
   if (s.date && date<s.date) return {...s,status:'Out-of-order session',retry:at+step};
-  if (date===s.date && s.remaining && !s.remaining.length && !s.repair?.length) return checkDelay(s,names,at,read);
+  if (date===s.date && s.remaining && !s.remaining.length && !s.repair?.length) return {...s,failed:0,retry:at+3600000};
   if (date!==s.date || !s.remaining) {
     s.repair=[];
     s.health={recovered:0,exhausted:0,compared:0,divergent:0,last:[]};
@@ -151,7 +128,9 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
   const h=s.health??={recovered:0,exhausted:0,compared:0,divergent:0,last:[]};
   const closing=new Map(daily.date===date?daily.study.previous:[]);
   const retry=s.repair.splice(0,s.remaining.length?4:16);
-  const batch=retry.concat(s.remaining.splice(0,16-retry.length));
+  const freshBatch=s.remaining.splice(0,16-retry.length);
+  const batch=s.status==='Paused after three consecutive request failures' && freshBatch.length ?
+    freshBatch.concat(retry):retry.concat(freshBatch);
   s.checked=at;
   s.exclusions??={};
   s.failed=0;
@@ -227,5 +206,5 @@ export function usReport(s) {
   if (!s) return;
   const {latest,checked,date,universe,visited,accepted,failed,retry,status,sessions=[]}=s;
   return {source:'StocksScores · US listings · USD · five-minute OHLCV',status,date,checked,universe,membership:s.membership,exclusions:s.exclusions,
-    delay:s.delay,health:s.health,queued:s.repair?.length,visited,accepted,failed,retry,latest,buffered:s.pending?.length ?? 0,sessions:sessions.length,research:rankingReport(s.protocols?.[latest?.cohort])};
+    health:s.health,queued:s.repair?.length,visited,accepted,failed,retry,latest,buffered:s.pending?.length ?? 0,sessions:sessions.length,research:rankingReport(s.protocols?.[latest?.cohort])};
 }
