@@ -5,7 +5,7 @@ import { unit } from '@red-cup-engineering/financial-brokerage-engine/experiment
 export const pricingOrigin='https://api.nasdaq.com';
 const day=86400000;
 const eastern=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hourCycle:'h23',
-  hour:'2-digit',minute:'2-digit',year:'numeric',month:'2-digit',day:'2-digit'});
+  hour:'2-digit',minute:'2-digit',weekday:'short',year:'numeric',month:'2-digit',day:'2-digit'});
 function tradeTime(text) {
   const m=/^([A-Z][a-z]{2} \d{1,2}, \d{4} \d{1,2}:\d{2} [AP]M) ET$/u.exec(text);
   if(!m) return;
@@ -17,6 +17,13 @@ function tradeTime(text) {
     return Date.UTC(+p.year,+p.month-1,+p.day,+p.hour,+p.minute)===utc;
   });
 }
+function regularWindow(time) {
+  if(!Number.isSafeInteger(time)) return false;
+  const parts=Object.fromEntries(eastern.formatToParts(time).map(p=>[p.type,p.value]));
+  const minute=Number(parts.hour)*60+Number(parts.minute);
+  return !['Sat','Sun'].includes(parts.weekday) && minute>=570 && minute<960;
+}
+
 function micros(v) {
   if(!/^\$(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,6})?$/u.test(v)) return 0;
   const n=Math.round(Number(v.replace(/[$,]/gu,''))*unit);
@@ -29,8 +36,12 @@ export function quote(page,symbol,rule) {
   const p=data.primaryData;
   const bid=micros(p.bidPrice),ask=micros(p.askPrice),buySize=Number(p.bidSize),sellSize=Number(p.askSize);
   const traded=tradeTime(p.lastTradeTimestamp);
-  const session=data.marketStatus==='Market Open'?'regular':String(data.marketStatus??'unknown');
-  const quoted=Boolean(p.isRealTime && traded<=page.at && page.at-traded<=600000 && bid>0 && ask>=bid &&
+  // Require a positive venue status plus matching trade and receipt windows.
+  // A stale display or a quote crossing the closing bell cannot be used.
+  const regular=['Market Open','U.S. Trading Session'].includes(data.marketStatus) &&
+    regularWindow(traded) && regularWindow(page.at);
+  const session=regular?'regular':'unavailable';
+  const quoted=Boolean(regular && p.isRealTime===true && traded<=page.at && page.at-traded<=600000 && bid>0 && ask>=bid &&
     Number.isSafeInteger(buySize)&&Number.isSafeInteger(sellSize)&&Math.min(buySize,sellSize)>0);
   return {rule,source:page.id,at:page.at,bid,ask,buySize,sellSize,traded,session,quoted};
 }
@@ -70,7 +81,8 @@ export async function stockInvestigations(previous,pages,daily,frames,catalog,at
     if(q.external.qualified && catalog.rows.some(r=>r.symbol===q.asset && r.cik===q.cik && r.identity===q.market.identity)) {
       try {
         book=await getQuote(read,q.asset,q.market.rule);
-        q.quoteCheck={at,status:!book?.quoted?'No fresh two-sided quote':book.session!=='regular'?'Outside regular hours':'Quote received'};
+        q.quoteCheck={at,source:book?.source,received:book?.at,traded:book?.traded,
+          status:book?.quoted?'Quote received':book?.session==='unavailable'?'Regular session unconfirmed':'No fresh two-sided quote'};
       } catch {s.failures++;q.quoteCheck={at,status:'Quote source unavailable'};}
     }
     observeExperiment(s,q,at,book);

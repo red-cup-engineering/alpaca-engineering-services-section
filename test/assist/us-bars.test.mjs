@@ -94,3 +94,20 @@ test('a completed sweep rotates freshness checks without mutating historical pan
   assert.equal(rotated.delay.checks[0].symbol,'E');
   assert.equal(rotated.accepted,sweep.accepted);
 });
+
+test('three interrupted requests preserve unvisited listings and retry order across restart',async()=>{
+  const names=Array.from('ABCDEFGHIJKLMNOPQRSTUVWX');
+  const catalog={rows:names.map((symbol,i)=>({symbol,cik:i+1,identity:'listing'+i,exchange:'Nasdaq'}))};
+  const daily={date,study:{previous:names.map(s=>['FIGI/'+s+'/XNGS',1000])}};
+  const first=await usBars(null,at,catalog,daily,async()=>{throw Error('timeout');});
+  assert.equal(first.failed,3);
+  assert.equal(first.visited,3);
+  const next=await usBars(JSON.parse(JSON.stringify(first)),at+300000,catalog,daily,async()=>{throw Error('timeout');});
+  assert.deepEqual(next.repair.map(r=>r.symbol),names.slice(0,3));
+  assert.deepEqual(next.remaining.map(r=>r.symbol),names.slice(3));
+  assert.equal(next.visited,3);
+  const recovered=await usBars(next,at+600000,catalog,daily,async url=>page(new URL(url).searchParams.get('symbol')));
+  assert.equal(recovered.health.recovered,3);
+  assert.equal(recovered.accepted,16);
+  assert.equal(recovered.visited,16);
+});

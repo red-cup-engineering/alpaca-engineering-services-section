@@ -155,11 +155,21 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
   s.checked=at;
   s.exclusions??={};
   s.failed=0;
-  for(const item of batch) {
+  let failures=0;
+  for(const [index,item] of batch.entries()) {
+    // On a provider outage, defer unattempted names without changing
+    // their order, attempt counts or admission to the frozen universe.
+    if(failures>=3) {
+      const deferred=batch.slice(index);
+      s.repair.unshift(...deferred.filter(r=>r.attempt));
+      s.remaining.unshift(...deferred.filter(r=>!r.attempt));
+      break;
+    }
     if(!item.attempt) s.visited++;
     if (current.get(item.symbol)!==item.key) { s.failed++; continue; }
     try {
       const sheet=await readBars(read,item.symbol,date);
+      failures=0;
       const close=sheet.bars.at(-1),mark=closing.get(item.key.slice(item.key.indexOf('/')+1));
       if(close.slot===77 && mark>0) {
         h.compared++;
@@ -176,6 +186,7 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
       if((item.attempt??0)<2) s.repair.push({...item,attempt:(item.attempt??0)+1});
       else h.exhausted++;
       const reason=['closing disagreement','invalid-us-bars','missing-date'].includes(error.message)?error.message:'request failed';
+      failures=reason==='request failed'?failures+1:0;
       s.exclusions[reason]=(s.exclusions[reason]??0)+1;
     }
   }
@@ -207,7 +218,8 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
     } else s.status='Already evaluated';
   }
   if (!s.remaining.length) s.status=s.repair.length?'Recovering missing bars':'Sweep complete';
-  if (s.failed===batch.length) s.status='No usable responses in last batch';
+  if(failures>=3) s.status='Paused after three consecutive request failures';
+  else if (s.failed===batch.length) s.status='No usable responses in last batch';
   return s;
 }
 
