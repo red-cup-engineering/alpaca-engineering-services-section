@@ -88,18 +88,22 @@ export async function currentStocks(prior,at,catalog,daily,read) {
     score(lab,[],at);
     return {...lab,checked:at,status:'Outside session or missing membership',checks:[],fresh:0};
   }
-  const batch=new Map();
+  const next=new Map(names.slice(0,6).map(r=>[r.key,r]));
+  let cursor=lab.cursor;
+  // Preserve the old cohort through settlement. Only advance the rotating
+  // group when a new comparison is actually registered.
+  if(!lab.pending || at>=lab.pending.end) {
+    const rotate=names.slice(6);
+    while(next.size<Math.min(10,names.length)) {
+      const r=rotate[cursor%rotate.length];
+      cursor=(cursor+1)%rotate.length;
+      next.set(r.key,r);
+    }
+  }
+  const batch=new Map(next);
   for(const r of lab.pending?.rows??[]) {
     const match=names.find(n=>n.key===r.key);
     if(match) batch.set(r.key,match);
-  }
-  // Keep a liquid core and sample new listings between forecast windows.
-  for(const r of names.slice(0,6)) batch.set(r.key,r);
-  const rotate=names.slice(6);
-  while(batch.size<Math.min(10,names.length)) {
-    const r=rotate[lab.cursor%rotate.length];
-    lab.cursor=(lab.cursor+1)%rotate.length;
-    batch.set(r.key,r);
   }
   const panels=[];
   const checks=[];
@@ -121,7 +125,10 @@ export async function currentStocks(prior,at,catalog,daily,read) {
   }
   const current=panels.filter(p=>last-p.latest.at<=5*minute);
   score(lab,current,last);
-  freeze(lab,current,last);
+  if(!lab.pending) {
+    freeze(lab,current.filter(r=>next.has(r.key)),last);
+    if(lab.pending) lab.cursor=cursor;
+  }
   return {...lab,checked:at,received:last,checks,fresh:current.length,membership:daily.id,
     status:current.length>=5?'Current minute prices':'Insufficient current prices'};
 }

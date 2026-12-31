@@ -66,9 +66,9 @@ function visibleReport(page) {
   return text;
 }
 
-const generic=new Set(('total other change amount value asset current noncurrent increase decrease operating net loss income cost expense benefit financial related period due year ended quarter result cash flow activity used provided primarily adjustment payment charge tax deferred portion accrued sale revenue additional market fair investment').split(' '));
+const generic=new Set(('total other change amount value asset current noncurrent increase decrease operating net loss income cost expense benefit financial related period due year ended quarter result cash flow activity used provided primarily adjustment payment charge tax deferred portion accrued sale revenue additional market fair investment liability term general item company included').split(' '));
 const terms=value=>new Set((value.replace(/([a-z])([A-Z])/gu,'$1 $2').toLowerCase().match(/[a-z]{4,}/gu)??[])
-  .map(t=>t.replace(/ies$/u,'y').replace(/s$/u,'')).filter(t=>!generic.has(t)));
+  .map(t=>t.replace(/ies$/u,'y').replace(/(ss|x)es$/u,'$1').replace(/([^s])s$/u,'$1')).filter(t=>!generic.has(t)));
 
 // Keep the exact sentence, source and matched word. A match suggests a
 // proxy for testing. It does not establish that a reported cause is true.
@@ -77,7 +77,7 @@ export function causalPassages(page,fields) {
   const clauses=[];
   for(const match of text.matchAll(/[^\n.!?]+(?:\.\d+[^\n.!?]*)*/gu)) {
     const quote=match[0].trim();
-    if(quote.length<55||quote.length>620||/\b(?:not|could|may|would|might|anticipated|expected|if|potentially)\b/iu.test(quote)) continue;
+    if(quote.length<55||quote.length>620||/\b(?:not|could|may|would|might|anticipated|expected|if|potentially|supplemental information|management believes|forward-looking)\b/iu.test(quote)) continue;
     const link=/\b(?:driven by|due to|resulting from|because of|as a result of|primarily attributable to|reflecting|offset by|resulted in|led to|contributed to)\b/iu.exec(quote);
     if(!link || link.index<10 || quote.length-link.index-link[0].length<9) continue;
     const left=quote.slice(0,link.index).trim(),right=quote.slice(link.index+link[0].length).trim();
@@ -89,14 +89,12 @@ export function causalPassages(page,fields) {
   const signatures=fields.map(f=>({tag:f.tag,words:terms(f.label+' '+f.tag)}));
   const hits=new Map();
   for(const c of clauses) {
-    for(const side of ['cause','effect']) {
-      const tokens=terms(c[side]);
-      for(const {tag,words} of signatures) {
-        const common=[...words].filter(t=>tokens.has(t));
-        if(!common.length || common.length*3<words.size) continue;
-        const score=(side==='cause'?3:0)+common.length+common.length/words.size;
-        if((hits.get(tag)?.score??0)<score) hits.set(tag,{...c,common,side,score});
-      }
+    const tokens=terms(c.cause);
+    for(const {tag,words} of signatures) {
+      const common=[...words].filter(t=>tokens.has(t));
+      if(!common.length || common.length<Math.min(2,words.size) || common.length*2<words.size) continue;
+      const score=common.length+common.length/words.size;
+      if((hits.get(tag)?.score??0)<score) hits.set(tag,{...c,common,side:'cause',score});
     }
   }
   return hits;
