@@ -5,7 +5,7 @@ import { exchanges } from './daily-stocks.mjs';
 
 export const barOrigin='https://api.stocksscores.com';
 const day=86400000, step=300000;
-import { chartWindow,parseBars } from '@red-cup-engineering/financial-brokerage-engine/bars';
+import { chartOrigin,chartWindow,parseBars } from '@red-cup-engineering/financial-brokerage-engine/bars';
 export { parseBars };
 
 export function barChanges({id,symbol,bars}) {
@@ -65,9 +65,9 @@ export async function readBars(read,symbol,date,alternate=false) {
 // identities and the exact count of usable histories before any retry.
 // The current holdings cannot tell us who belonged to an older panel.
 export function recoverSweep(prior,earlierSamples,at) {
-  if(!prior?.health || prior.health.inventory || prior.remaining.length || prior.repair.length || !earlierSamples) return prior;
+  if(!prior?.health || prior.health.inventory?.version===2 || prior.remaining.length || prior.repair.length || !earlierSamples) return prior;
   const s=structuredClone(prior);
-  const inventory=s.health.inventory={at,status:'Incomplete journal',samples:0};
+  const inventory=s.health.inventory={version:2,at,status:'Incomplete journal',samples:0};
   const successes=new Set(),failures=new Map();
   let first;
   for(const sample of [...earlierSamples('stock-sweep')].reverse()) {
@@ -94,9 +94,15 @@ export function recoverSweep(prior,earlierSamples,at) {
     }
     inventory.samples++;
     first=sample;
+    // The separate method study can fetch the same symbol. Its history
+    // alone must never count as a successful sweep request.
+    const study=new Set(Object.values(state.investigations?.network?.returns?.history??{}).map(h=>h.source));
     for(const page of sample.pages) {
-      if(!page.url.startsWith(barOrigin+'/api/analysis/technical?')) continue;
-      const symbol=new URL(page.url).searchParams.get('symbol');
+      const url=new URL(page.url);
+      const secondary=url.origin===chartOrigin && url.pathname.startsWith('/v8/finance/chart/') &&
+        state.us.health?.inventory?.status==='Verified' && !study.has(page.id);
+      if(!secondary && !page.url.startsWith(barOrigin+'/api/analysis/technical?')) continue;
+      const symbol=secondary?url.pathname.split('/').pop():url.searchParams.get('symbol');
       if(successes.has(symbol)) continue;
       if(!page.failed) {
         const data=sample.decode(page);
@@ -127,7 +133,7 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
   if (date===s.date && s.remaining && !s.remaining.length && !s.repair?.length) return {...s,failed:0,retry:at+3600000};
   if (date!==s.date || !s.remaining) {
     s.repair=[];
-    s.health={inventory:{at,status:'New sweep'},reconciled:at,recovered:0,exhausted:0,compared:0,divergent:0,last:[]};
+    s.health={inventory:{version:2,at,status:'New sweep'},reconciled:at,recovered:0,exhausted:0,compared:0,divergent:0,last:[]};
     s.remaining=names;
     s.membership=daily.date;
     s.universeSource=daily.id;
@@ -140,7 +146,12 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
     s.visited=s.failed=s.accepted=0;
     s.pending=[];
   }
+  // Holdings select the original universe. Later inclusion in the fund
+  // cannot be a precondition for observing the historical return.
   const current=new Map(names.map(r=>[r.symbol,r.key]));
+  const held=new Set(daily.study.previous.map(([key])=>key.split('/')[1]));
+  const directory=new Map();
+  for(const r of catalog.rows) directory.set(r.symbol,directory.has(r.symbol)?null:r);
   s.repair??=[];
   const h=s.health??={recovered:0,exhausted:0,compared:0,divergent:0,last:[]};
   const closing=new Map(daily.date===date?daily.study.previous:[]);
@@ -162,12 +173,22 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
       break;
     }
     if(!item.attempt) s.visited++;
-    if (current.get(item.symbol)!==item.key) { s.failed++; continue; }
+    const removed=!held.has(item.symbol);
+    if(current.get(item.symbol)!==item.key) {
+      const listing=directory.get(item.symbol);
+      const [identity,,symbol,exchange]=item.key.split('/');
+      if(!removed || symbol!==item.symbol || listing?.cik!==item.cik ||
+        listing.identity!==identity || listing.exchange!==exchanges[exchange]) {
+        s.failed++;
+        s.exclusions['listing changed']=(s.exclusions['listing changed']??0)+1;
+        continue;
+      }
+    }
     try {
       // After a missed read, try an independent transport. A failed alternate
       // never overrides a closing discrepancy or changes the original key.
       let sheet;
-      if(item.attempt || failures>=2) {
+      if(removed || item.attempt || failures>=2) {
         try {sheet=await readBars(read,item.symbol,date,true);}
         catch {h.alternateMisses=(h.alternateMisses??0)+1;}
       }
@@ -181,6 +202,7 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
         if(Math.abs(gap)>300) {h.divergent++;throw Error('closing disagreement');}
       }
       if(item.attempt) h.recovered++;
+      if(removed) h.departed=(h.departed??0)+1;
       if(sheet.provider==='Yahoo Finance') h.secondary=(h.secondary??0)+1;
       observe?.({...sheet,symbol:item.symbol});
       s.pending.push({...item,...sheet});

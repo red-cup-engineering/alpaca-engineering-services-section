@@ -88,3 +88,26 @@ test('three interrupted requests preserve unvisited listings and retry order acr
   assert.equal(recovered.accepted,16);
   assert.equal(recovered.visited,18);
 });
+
+test('later membership is not an admission test for a frozen stock, but exchange and CIK must still agree',async()=>{
+  const symbols=['AAA','BBB','CCC','DDD','EEE','FFF','GGG','HHH','III','JJJ','KKK'];
+  const rows=symbols.map((symbol,i)=>({symbol,cik:i+1,exchange:'NYSE',identity:'issuer'+i}));
+  const daily={date,study:{previous:symbols.slice(3).map(s=>['f/'+s+'/XNYS',1000])}};
+  const prior={date,remaining:[],repair:rows.slice(0,3).map(r=>({...r,attempt:1,key:r.identity+'/f/'+r.symbol+'/XNYS'})),
+    pending:[],sessions:[],health:{recovered:0},visited:11,accepted:8,exclusions:{},protocols:{}};
+  rows[1].cik=99;
+  rows[2].exchange='Nasdaq';
+  const calls=[];
+  const result=await usBars(prior,at,{rows},daily,async url=>{
+    const symbol=new URL(url).pathname.split('/').pop();
+    calls.push(symbol);
+    const r=page(symbol),{timestamp,...quote}=r.data['5m'];
+    const meta={symbol,currency:'USD',exchangeTimezoneName:'America/New_York',instrumentType:'EQUITY',dataGranularity:'5m',exchangeName:'NYQ'};
+    return {...r,data:{chart:{result:[{meta,timestamp,indicators:{quote:[quote]}}]}}};
+  });
+  assert.deepEqual(calls,['AAA']);
+  assert.equal(result.health.departed,1);
+  assert.equal(result.exclusions['listing changed'],2);
+  assert.equal(result.accepted,9);
+  assert.equal(result.visited,11);
+});
