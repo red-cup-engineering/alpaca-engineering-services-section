@@ -40,6 +40,15 @@ const links=[
   ['financing',/\b(?:revolving credit|borrowings|long.term debt)\b/iu]
 ];
 
+// An interest rate is also an input to asset prices. Only a passage
+// about the borrower's obligations can motivate a debt-service test.
+export function supportsExposure({name,quote}) {
+  if(name==='interest rates') return /\b(?:borrowing costs?|interest expense|debt service|revolving (?:credit|facilit\w+)|borrowings|variable[- ]rate debt|refinanced debt|outstanding debt|debt obligations|debt financing|debt maturities|debt instruments|debt repayments|credit facilit\w+|pay interest)\b/iu.test(quote) &&
+    !/\b(?:fixed.income|investments?|receivables?|fair value|discount rate|pension|market value|incremental borrowing rate|portfolio)\b/iu.test(quote);
+  if(name==='exchange rate') return /\b(?:revenue\w*|sales|selling|earnings|translat\w+|constant.currency|operations|operating income|net income|net loss)\b/iu.test(quote);
+  return true;
+}
+
 export function readNarrative(page) {
   const html=page.data.toString('utf8');
   requireValue(html.length<=16*1024*1024 && /<body\b/iu.test(html) && /<\/body\s*>/iu.test(html),'incomplete-document');
@@ -55,9 +64,16 @@ export function readNarrative(page) {
     for(const [name,pattern,sign,channel] of [...links,...exposures]) {
       const hit=pattern.exec(line);
       if(!hit) continue;
-      const left=Math.max(line.lastIndexOf('. ',hit.index)+2,hit.index-145,0);
-      const start=left===1?0:left;
-      const quote=line.slice(start,hit.index+hit[0].length+190);
+      const split=line.lastIndexOf('. ',hit.index);
+      const first=Math.max(0,hit.index-145);
+      const start=Math.max(split<0?0:split+2,first?line.indexOf(' ',first)+1:0);
+      const stop=line.indexOf('. ',hit.index+hit[0].length);
+      const quote=line.slice(start,Math.min(stop<0?line.length:stop+1,hit.index+hit[0].length+210));
+      if(channel && !supportsExposure({name,quote})) {
+        if(name==='interest rates' && /portfolio|receivables?|investments?/iu.test(quote) && !found.has('asset valuation'))
+          found.set('asset valuation',{name:'asset valuation',quote,offset:match.index+start,score:1,mentions:1});
+        continue;
+      }
       const amount=quote.match(/(?:\$\s?[\d,.]+\s?(?:million|billion|thousand)?|\d+(?:\.\d+)?\s?%)/iu)?.[0];
       const score=Number(Boolean(amount))*2+Number(/\b(?:increase|decline|impact|effect|revenue|sales|decrease|driven|due to|affected)\w*\b/iu.test(quote));
       const group=channel?drivers:found,prior=group.get(name);
