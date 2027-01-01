@@ -14,7 +14,7 @@ import { observe, portfolioReport } from '@red-cup-engineering/financial-brokera
 import { rankingReport, refreshChallenger, researchHypotheses } from '@red-cup-engineering/financial-brokerage-engine/ranking';
 import { archivedStocks, issuerPanel, dailyStocks,stockReport } from './daily-stocks.mjs';
 import { intradayStocks, intradayReport, stockOrigins, stockRedirect } from './intraday.mjs';
-import { recoverSweep,usBars, usReport, barOrigin, barChanges, archivedChanges } from './us-bars.mjs';
+import { deepen,recoverSweep,usBars, usReport, barOrigin, barChanges, archivedChanges } from './us-bars.mjs';
 import { insiderFilings,filingReport } from './insider-filings.mjs';
 import { settlementPrices } from './settlement-prices.mjs';
 import { issuerReturns } from './issuer-returns.mjs';
@@ -266,6 +266,7 @@ async function sample({ read, state, catalog, feeds, research, at, earlierSample
     result.currentStocks=await currentStocks(state?.currentStocks,at,universe,result.daily,read);
     result.us=await usBars(recoverSweep(state?.us,earlierSamples,at),at,universe,result.daily,read,
       sheet=>observeLiquidity(result.investigations,barChanges(sheet)));
+    await deepen(result.us,at,universe,read,archive);
     if (result.us.failed) result.gaps.push({stream:'US five-minute bars',reason:result.us.failed+' unavailable',retryAfter:result.us.retry});
   }
   if (feeds.intraday) {

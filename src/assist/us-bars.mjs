@@ -5,7 +5,7 @@ import { exchanges } from './daily-stocks.mjs';
 
 export const barOrigin='https://api.stocksscores.com';
 const day=86400000, step=300000;
-import { chartOrigin,chartWindow,parseBars } from '@red-cup-engineering/financial-brokerage-engine/bars';
+import { chartOrigin,chartWindow,parseBars,minuteWindow,supplementBars } from '@red-cup-engineering/financial-brokerage-engine/bars';
 export { parseBars };
 
 export function barChanges({id,symbol,bars}) {
@@ -61,14 +61,83 @@ export async function readBars(read,symbol,date,alternate=false) {
   return {...window,bars};
 }
 
+function depthStudy() {
+  return {version:1,queue:[],receipts:[],checked:0,unavailable:0,disputed:0,added:0,
+    bars:0,empty:0,ready:0,full:0,retry:0};
+}
+
+function longest(bars) {
+  let best=0,current=0;
+  for(const [i,b] of bars.entries()) {
+    current=bars[i-1]?.at===b.at-step?current+1:1;
+    best=Math.max(current,best);
+  }
+  return best;
+}
+
+function track(d,item,id,at,bars) {
+  const run=longest(bars);
+  d.bars+=bars.length;
+  d.ready+=Number(run>=61);
+  if(run===78) d.full++;
+  else d.queue.push({symbol:item.symbol,key:item.key,cik:item.cik,id,at,run});
+}
+
+// Reconstruct only for subsequent research. Preserve every issued panel,
+// prediction and return, even if later evidence would have changed it.
+export async function deepen(s,at,catalog,read,archive) {
+  const d=s.depth;
+  if(!d?.queue.length || !archive || at<d.retry) return;
+  const listings=new Map();
+  for(const r of catalog.rows) listings.set(r.symbol,listings.has(r.symbol)?null:r);
+  const panel=[];
+  let errors=0;
+  for(const item of d.queue.splice(0,16)) {
+    const {symbol,key,cik,id}=item;
+    const listing=listings.get(symbol),[identity,,ticker,exchange]=key.split('/');
+    if(!listing || ticker!==symbol || listing.identity!==identity || listing.cik!==cik ||
+        listing.exchange!==exchanges[exchange]) {d.disputed++;continue;}
+    if(errors>=3) {d.queue.push(item);continue;}
+    const bars=parseBars({data:archive(id),at:item.at},symbol)
+      .filter(b=>new Date(b.at).toISOString().startsWith(s.date));
+    let page,result;
+    try {
+      page=await minuteWindow(read,symbol);
+      result=supplementBars(bars,page,symbol);
+    } catch(error) {
+      if(error.message==='minute-price-disagreement') {d.disputed++;continue;}
+      errors++;
+      if((item.attempt??0)<2) d.queue.push({...item,attempt:(item.attempt??0)+1});
+      else d.unavailable++;
+      continue;
+    }
+    const run=longest(result.bars);
+    d.checked++;
+    d.added+=result.added;
+    d.bars+=result.added;
+    d.empty+=result.empty;
+    d.full+=Number(run===78);
+    d.ready+=Number(run>=61 && item.run<61);
+    d.receipts.push({symbol,id,at:item.at,detail:page.id,received:page.at,added:result.added,empty:result.empty,run});
+    panel.push({symbol,key,id:digest([id,page.id]),received:page.at,bars:result.bars});
+  }
+  d.retry=at+(errors>=3?30:4)*60000;
+  if(panel.length>=6 && d.receipts.slice(-panel.length).some(p=>p.added)) {
+    const id=digest(panel.map(p=>p.id));
+    const comparison=replaySession(panel,id);
+    d.latest={id,at:Math.max(...panel.map(p=>p.received)),names:panel.length,
+      groups:comparison.groups,labels:comparison.labels};
+  }
+}
+
 // Rebuild a finished legacy sweep once. Require the original exchange
 // identities and the exact count of usable histories before any retry.
 // The current holdings cannot tell us who belonged to an older panel.
 export function recoverSweep(prior,earlierSamples,at) {
-  if(!prior?.health || prior.health.inventory?.version===2 || prior.remaining.length || prior.repair.length || !earlierSamples) return prior;
+  if(!prior?.health || prior.health.inventory?.version===2 && (prior.depth || prior.health.inventory.status!=='Verified') || prior.remaining.length || prior.repair.length || !earlierSamples) return prior;
   const s=structuredClone(prior);
   const inventory=s.health.inventory={version:2,at,status:'Incomplete journal',samples:0};
-  const successes=new Set(),failures=new Map();
+  const successes=new Map(),failures=new Map();
   let first;
   for(const sample of [...earlierSamples('stock-sweep')].reverse()) {
     const state=sample.snapshot();
@@ -85,6 +154,12 @@ export function recoverSweep(prior,earlierSamples,at) {
       inventory.valid=accepted.length;
       inventory.status='Acceptance mismatch';
       if(accepted.length!==s.accepted || successes.size!==accepted.length) return s;
+      s.depth=depthStudy();
+      for(const item of accepted) {
+        const {id,at,bars}=successes.get(item.symbol);
+        track(s.depth,item,id,at,bars);
+      }
+      s.depth.queue.sort((a,b)=>Number(b.run<61)-Number(a.run<61)||b.run-a.run);
       s.repair=names.filter(r=>!successes.has(r.symbol)).map(r=>({...r,attempt:1,failedSample:failures.get(r.symbol)??first.id}));
       s.health.restored=s.repair.length;
       s.health.exhausted=0;
@@ -99,17 +174,17 @@ export function recoverSweep(prior,earlierSamples,at) {
     const study=new Set(Object.values(state.investigations?.network?.returns?.history??{}).map(h=>h.source));
     for(const page of sample.pages) {
       const url=new URL(page.url);
-      const secondary=url.origin===chartOrigin && url.pathname.startsWith('/v8/finance/chart/') &&
+      const secondary=url.origin===chartOrigin && url.searchParams.get('interval')==='5m' && url.pathname.startsWith('/v8/finance/chart/') &&
         state.us.health?.inventory?.status==='Verified' && !study.has(page.id);
       if(!secondary && !page.url.startsWith(barOrigin+'/api/analysis/technical?')) continue;
       const symbol=secondary?url.pathname.split('/').pop():url.searchParams.get('symbol');
       if(successes.has(symbol)) continue;
       if(!page.failed) {
         const data=sample.decode(page);
-        let valid=false;
-        try {valid=parseBars({data,at:page.at},symbol).some(b=>new Date(b.at).toISOString().startsWith(s.date));}
+        let bars;
+        try {bars=parseBars({data,at:page.at},symbol).filter(b=>new Date(b.at).toISOString().startsWith(s.date));}
         catch { /* Malformed history remains eligible for a different source. */ }
-        if(valid) {successes.add(symbol);continue;}
+        if(bars?.length) {successes.set(symbol,{id:page.id,at:page.at,bars});continue;}
       }
       failures.set(symbol,sample.id);
     }
@@ -133,6 +208,7 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
   if (date===s.date && s.remaining && !s.remaining.length && !s.repair?.length) return {...s,failed:0,retry:at+3600000};
   if (date!==s.date || !s.remaining) {
     s.repair=[];
+    s.depth=depthStudy();
     s.health={inventory:{version:2,at,status:'New sweep'},reconciled:at,recovered:0,exhausted:0,compared:0,divergent:0,last:[]};
     s.remaining=names;
     s.membership=daily.date;
@@ -205,6 +281,7 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
       if(removed) h.departed=(h.departed??0)+1;
       if(sheet.provider==='Yahoo Finance') h.secondary=(h.secondary??0)+1;
       observe?.({...sheet,symbol:item.symbol});
+      if(s.depth) track(s.depth,item,sheet.id,sheet.received,sheet.bars);
       s.pending.push({...item,...sheet});
       s.accepted++;
     } catch(error) {
@@ -252,6 +329,7 @@ export async function usBars(prior,at,catalog,daily,read,observe) {
 export function usReport(s) {
   if (!s) return;
   const {latest,checked,date,universe,visited,accepted,failed,retry,status,sessions=[]}=s;
-  return {source:'StocksScores and Yahoo Finance · US listings · USD · five-minute OHLCV',status,date,checked,universe,membership:s.membership,exclusions:s.exclusions,
+  const {queue,receipts,...depth}=s.depth??{};
+  return {depth:queue && {...depth,queued:queue.length},source:'StocksScores and Yahoo Finance · US listings · USD · five-minute OHLCV',status,date,checked,universe,membership:s.membership,exclusions:s.exclusions,
     health:s.health,queued:s.repair?.length,visited,accepted,failed,retry,latest,buffered:s.pending?.length ?? 0,sessions:sessions.length,research:rankingReport(s.protocols?.[latest?.cohort])};
 }
