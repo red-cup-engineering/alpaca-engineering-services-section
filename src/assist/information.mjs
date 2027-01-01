@@ -1,5 +1,5 @@
 import {exploration,flow,spotFlow,informationStudy} from '@red-cup-engineering/financial-brokerage-engine/information';
-import {getQuote,regularWindow} from './issuer-pricing.mjs';
+import {getQuote,regularWindow,easternParts} from './issuer-pricing.mjs';
 import {minutePrices} from './current-stocks.mjs';
 
 export function cryptoFlow(page,key,since) {
@@ -88,22 +88,49 @@ function innovations(checks,catalog,archive) {
   return signals.sort((a,b)=>Math.abs(b.values.shock)-Math.abs(a.values.shock)).slice(0,3);
 }
 
+// Form 4 acceptance is an Eastern wall clock. Validate the offset
+// against the same exchange clock used by the quote reader.
+export function insiderEvents(notices,catalog) {
+  const events=[];
+  for(const n of notices) {
+    const rows=catalog.rows.filter(r=>r.cik===n.cik && r.symbol===n.symbol);
+    if(rows.length!==1 || !rows[0].identity || !/^\d{14}$/.test(n.accepted)) continue;
+    const stamp=n.accepted,utc=Date.UTC(+stamp.slice(0,4),+stamp.slice(4,6)-1,+stamp.slice(6,8),
+      +stamp.slice(8,10),+stamp.slice(10,12),+stamp.slice(12));
+    const matches=[4,5].map(h=>utc+h*3600000).filter(t=>{
+      const p=easternParts(t);
+      return p.year+p.month+p.day+p.hour+p.minute===stamp.slice(0,12);
+    });
+    const event=matches[0];
+    if(matches.length!==1 || event>n.observed || n.observed-event>=4*day || !['P','S'].includes(n.code)) continue;
+    events.push({feed:'SEC Form 4',accession:n.accession,rule:rows[0].identity,symbol:n.symbol,
+      event,received:n.observed,source:n.source,values:{purchase:n.code==='P'?1:-1}});
+  }
+  return events;
+}
+
 // Late filings keep their original receipt time through a market closure.
 // Recheck listing identity at every leg, including after a ticker change.
-export async function stockInformation(previous,catalog,current,at,read,archive) {
+export async function stockInformation(previous,catalog,current,at,read,archive,notices=[]) {
   const seen=new Set(previous?.accessions??[]);
   let waiting=[...(previous?.waiting??[])].filter(p=>at-p.event<4*day);
   let now=Math.max(at,current.received??0),failures=0,found=0;
+  function enqueue(event) {
+    if(seen.has(event.accession)) return;
+    seen.add(event.accession);
+    found++;
+    const other=p=>p.rule!==event.rule || p.feed!==event.feed;
+    if(waiting.some(p=>!other(p) && p.event>event.event)) return;
+    waiting=waiting.filter(other);
+    waiting.push(event);
+  }
+  for(const p of insiderEvents(notices,catalog)) enqueue(p);
   if(read.remaining()>30) {
     try {
       const page=await read(announcements,'bytes');
       now=Math.max(now,page.at);
       for(const event of filingEvents(page,catalog).sort((a,b)=>a.event-b.event)) {
-        if(seen.has(event.accession)) continue;
-        seen.add(event.accession);
-        found++;
-        waiting=waiting.filter(p=>p.rule!==event.rule);
-        waiting.push(event);
+        enqueue(event);
       }
     } catch {failures++;}
   }
@@ -115,7 +142,7 @@ export async function stockInformation(previous,catalog,current,at,read,archive)
     for(const p of [...waiting].reverse().concat(fresh)) {
       if(needed.size>=24 || needed.has(p.rule) || active.get(p.rule)!==p.symbol) continue;
       needed.set(p.rule,p.symbol);
-      signals.push(p.feed==='SEC 8-K'?{...p,scheduled:now}:p);
+      signals.push(p.accession?{...p,scheduled:now}:p);
     }
     for(const [rule,symbol] of needed) {
       if(active.get(rule)!==symbol || read.remaining()<=24) continue;
@@ -127,9 +154,9 @@ export async function stockInformation(previous,catalog,current,at,read,archive)
     }
   }
   // A weekday clock alone cannot establish that the exchange opened.
-  const tradable=quotes.length?signals:signals.filter(p=>p.feed!=='SEC 8-K');
+  const tradable=quotes.length?signals:signals.filter(p=>!p.accession);
   const s=informationStudy(previous,'stocks',now,tradable,{rows:quotes},{found,failures,signals:tradable.length});
-  s.waiting=waiting.filter(p=>!tradable.some(t=>t.accession===p.accession)).slice(-100);
+  s.waiting=waiting.filter(p=>!tradable.some(t=>t.accession===p.accession)).slice(-256);
   s.accessions=[...seen].slice(-512);
   return s;
 }

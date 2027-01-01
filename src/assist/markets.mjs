@@ -294,7 +294,7 @@ async function sample({ read, state, catalog, feeds, research, at, earlierSample
       .map(([cik,name,symbol,exchange])=>({cik,symbol,exchange,identity:digest([cik,symbol,exchange])}))}:catalog;
     result.currentStocks=await currentStocks(state?.currentStocks,at,universe,result.daily,read);
     if(read.sent && universe && archive)
-      result.stockInformation=await stockInformation(state?.stockInformation,universe,result.currentStocks,at,read,archive);
+      result.stockInformation=await stockInformation(state?.stockInformation,universe,result.currentStocks,at,read,archive,result.filings?.notices);
     result.us=await usBars(recoverSweep(state?.us,earlierSamples,at),at,universe,result.daily,read,
       sheet=>observeLiquidity(result.investigations,barChanges(sheet)));
     result.stockAlpha=await stockSearch(state?.stockAlpha,at,universe,result.daily,read,earlierSamples);

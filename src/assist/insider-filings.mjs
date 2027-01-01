@@ -67,7 +67,10 @@ async function latest(at,read) {
   const today = new Date(at), year=today.getUTCFullYear(), quarter=Math.floor(today.getUTCMonth()/3);
   for (const q of [year*4+quarter,year*4+quarter-1]) {
     const root = archives+'edgar/daily-index/'+Math.floor(q/4)+'/QTR'+(q%4+1)+'/';
-    const listing = await read(root+'index.json');
+    // A new quarter's directory can be unavailable until its first
+    // business day. Continue to the previous published directory.
+    let listing;
+    try {listing=await read(root+'index.json');} catch {continue;}
     const file = listing.data.directory.item.map(r=>r.name).filter(n=>/^master\.\d{8}\.idx$/u.test(n)).sort().at(-1);
     if (file) return { date:file.slice(7,15),url:root+file };
   }
@@ -83,7 +86,9 @@ export async function insiderFilings(previous,catalog,at,read) {
     state.frozen=[];
   }
   state.period=period;
-  if (state.next>at) return state;
+  state.notices=[];
+  if (state.next>at && !(state.status==='Daily index unavailable' && !state.checkedPrevious)) return state;
+  state.checkedPrevious=true;
   try {
     if (!state.queue.length) {
       const { date,url }=await latest(at,read);
@@ -98,6 +103,10 @@ export async function insiderFilings(previous,catalog,at,read) {
         valid(issuer);
         const source=await read(archives+task.path,'bytes');
         const entries=transactions(source.data.toString('utf8'),issuer,state.date);
+        if(entries.length && entries.every(e=>e.code===entries[0].code)) {
+          state.notices.push({cik:issuer.cik,symbol:issuer.symbol,code:entries[0].code,accepted:entries[0].acceptedET,
+            observed:source.at,source:source.id,accession:task.path.split('/').pop().replace('.txt','')});
+        }
         state.read++;
         state.transactions+=entries.length;
         const { cik,symbol,exchange,forecast,tag,periodEnd }=issuer;
@@ -122,7 +131,7 @@ export async function insiderFilings(previous,catalog,at,read) {
 }
 export function filingReport(state) {
   if (!state) return;
-  const { queue,frozen,...report }=state;
+  const { queue,frozen,notices,checkedPrevious,...report }=state;
   return { ...report,remaining:queue.length,issuers:frozen.length,
     purchases:frozen.filter(f=>f.code==='P').length,sales:frozen.filter(f=>f.code==='S').length };
 }
