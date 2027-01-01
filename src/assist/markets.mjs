@@ -9,6 +9,8 @@ import { rates, snapshot, treasury } from './rates.mjs';
 import { economicReport } from '@red-cup-engineering/financial-brokerage-engine/economic-research';
 import { revenueStudy, revenueReport } from './revenue-study.mjs';
 import { fit, unit, digest } from '@red-cup-engineering/financial-brokerage-engine/experiment';
+import {timingStudy,informationReport,kraken} from '@red-cup-engineering/financial-brokerage-engine/information';
+import {cryptoSignals,stockInformation} from './information.mjs';
 import { stockSearch } from './stock-search.mjs';
 import { regularWindow } from './issuer-pricing.mjs';
 import { marketFrame,seek,searchResults,observe,portfolioReport } from '@red-cup-engineering/financial-brokerage-engine/portfolio';
@@ -202,7 +204,7 @@ function cryptoLots() {
   return new Map(Object.entries(lots).map(([symbol,lot]) => [symbol + '/USD',{symbol, lot}]));
 }
 async function sample({ read, state, catalog, feeds, research, at, earlierSamples, archive }) {
-  const result = { alpha:state?.alpha, crypto:state?.crypto ?? null, stocks:state?.stocks ?? null,
+  const result = { information:state?.information,alpha:state?.alpha, crypto:state?.crypto ?? null, stocks:state?.stocks ?? null,
     equityFeed:'No deployment stock feed', gaps:[] };
   async function collect(stream, work) {
     try { result[stream] = await work(); }
@@ -246,9 +248,15 @@ async function sample({ read, state, catalog, feeds, research, at, earlierSample
     result.issuers = await issuerReturns(state?.issuers,catalog,at,read);
   await collect('crypto',async () => {
     const crypto=cryptoLots();
+    const evidence=feeds.usBars && read.sent && earlierSamples?await cryptoSignals(state?.information,crypto,feed,read):null;
     const response=await packet(cryptoPath+[...crypto.keys()].join(','));
     const rows=quotes(response.data,crypto,true);
-    if(feeds.usBars && earlierSamples) result.alpha=await seek(state?.alpha,'crypto',cryptoFrame(response,rows),()=>cryptoHistory(earlierSamples));
+    const frame=cryptoFrame(response,rows);
+    if(evidence) {
+      const book={rows:frame.rows.map(q=>({...q,sent:read.sent()})),at:frame.at};
+      result.information=timingStudy(state?.information,'crypto',book,()=>cryptoHistory(earlierSamples),evidence);
+    }
+    if(feeds.usBars && earlierSamples) result.alpha=await seek(state?.alpha,'crypto',frame,()=>cryptoHistory(earlierSamples));
     return observe(state?.crypto, rows, response.at,true,
       { ...research,stream:'crypto' });
   });
@@ -285,6 +293,8 @@ async function sample({ read, state, catalog, feeds, research, at, earlierSample
       .filter(([cik,name,symbol,exchange])=>Number.isSafeInteger(cik) && supported.has(exchange) && /^[A-Z]{1,5}$/u.test(symbol))
       .map(([cik,name,symbol,exchange])=>({cik,symbol,exchange,identity:digest([cik,symbol,exchange])}))}:catalog;
     result.currentStocks=await currentStocks(state?.currentStocks,at,universe,result.daily,read);
+    if(read.sent && universe && archive)
+      result.stockInformation=await stockInformation(state?.stockInformation,universe,result.currentStocks,at,read,archive);
     result.us=await usBars(recoverSweep(state?.us,earlierSamples,at),at,universe,result.daily,read,
       sheet=>observeLiquidity(result.investigations,barChanges(sheet)));
     result.stockAlpha=await stockSearch(state?.stockAlpha,at,universe,result.daily,read,earlierSamples);
@@ -304,7 +314,7 @@ async function sample({ read, state, catalog, feeds, research, at, earlierSample
   return result;
 }
 function report({ catalog, state }) {
-  return { title: 'Operating margin research', alpha:[state?.stockAlpha,state?.alpha].map(searchResults).filter(Boolean), coverage: { listed: catalog?.listed ?? 0, comparable: catalog?.comparable ?? 0, eligible: catalog?.rows.length ?? 0,
+  return { title: 'Operating margin research', information:[state?.stockInformation,state?.information].map(informationReport).filter(Boolean), alpha:[state?.stockAlpha,state?.alpha].map(searchResults).filter(Boolean), coverage: { listed: catalog?.listed ?? 0, comparable: catalog?.comparable ?? 0, eligible: catalog?.rows.length ?? 0,
     quarters: catalog?.periods.length ?? 0, feedGaps:state?.gaps ?? [], crypto: state?.crypto?.available ?? 0 },
     panel: catalog && [...new Map([...catalog.rows.slice(0,50), ...catalog.rows.slice(-50)]
       .filter(r=>/^[A-Z]{1,5}$/u.test(r.symbol) && r.symbol!=='SPY')
@@ -320,7 +330,7 @@ function report({ catalog, state }) {
     laggards: catalog?.rows.slice(-12).reverse(), equityFeed: state?.equityFeed,
     portfolios: { crypto: portfolioReport(state?.crypto), stocks: portfolioReport(state?.stocks) } };
 }
-export const alpacaMarkets = { id: 'alpaca', redirect:stockRedirect, timeout:url=>[volumeOrigin,catalogOrigin,philadelphia].includes(url.origin)?14000:url.pathname.startsWith('/Archives/edgar/')?16000:[chartOrigin,indexOrigin,pricingOrigin].includes(url.origin)?6500:url.origin===barOrigin ? 9000 : url.pathname.startsWith("/api/xbrl/company") ? 6500 : 30000, origins: [chartOrigin,volumeOrigin,catalogOrigin,labor,philadelphia,indexOrigin,pricingOrigin,treasury,barOrigin,sec,'https://www.sec.gov',feed,fundOrigin,...stockOrigins],
+export const alpacaMarkets = { id: 'alpaca', redirect:stockRedirect, timeout:url=>url.origin===kraken || url.pathname.includes('browse-edgar') || url.pathname.endsWith('/trades') ? 6500 : [volumeOrigin,catalogOrigin,philadelphia].includes(url.origin)?14000:url.pathname.startsWith('/Archives/edgar/')?16000:[chartOrigin,indexOrigin,pricingOrigin].includes(url.origin)?6500:url.origin===barOrigin ? 9000 : url.pathname.startsWith("/api/xbrl/company") ? 6500 : 30000, origins: [kraken,chartOrigin,volumeOrigin,catalogOrigin,labor,philadelphia,indexOrigin,pricingOrigin,treasury,barOrigin,sec,'https://www.sec.gov',feed,fundOrigin,...stockOrigins],
   refresh: 86400000, needsDiscovery:catalog => !catalog.margins ||
     !catalog.rows?.length || catalog.rows.some(r=>!r.identity || !Number.isSafeInteger(r.observedAt)),
   discover, sample, report };
