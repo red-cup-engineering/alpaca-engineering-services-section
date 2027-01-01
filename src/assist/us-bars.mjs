@@ -85,49 +85,53 @@ function track(d,item,id,at,bars) {
 
 // Reconstruct only for subsequent research. Preserve every issued panel,
 // prediction and return, even if later evidence would have changed it.
-export async function deepen(s,at,catalog,read,archive) {
+export async function deepen(s,at,catalog,read,archive,limit=16) {
   const d=s.depth;
   if(!d?.queue.length || !archive || at<d.retry) return;
   const listings=new Map();
   for(const r of catalog.rows) listings.set(r.symbol,listings.has(r.symbol)?null:r);
-  const panel=[];
+  const work=d.queue.splice(0,Math.max(0,Math.min(limit,(read.remaining?.()??32)-16)));
   let errors=0;
-  for(const item of d.queue.splice(0,16)) {
-    const {symbol,key,cik,id}=item;
-    const listing=listings.get(symbol),[identity,,ticker,exchange]=key.split('/');
-    if(!listing || ticker!==symbol || listing.identity!==identity || listing.cik!==cik ||
-        listing.exchange!==exchanges[exchange]) {d.disputed++;continue;}
-    if(errors>=3) {d.queue.push(item);continue;}
-    const bars=parseBars({data:archive(id),at:item.at},symbol)
-      .filter(b=>new Date(b.at).toISOString().startsWith(s.date));
-    let page,result;
-    try {
-      page=await minuteWindow(read,symbol);
-      result=supplementBars(bars,page,symbol);
-    } catch(error) {
-      if(error.message==='minute-price-disagreement') {d.disputed++;continue;}
-      errors++;
-      if((item.attempt??0)<2) d.queue.push({...item,attempt:(item.attempt??0)+1});
-      else d.unavailable++;
-      continue;
+  while(work.length) {
+    const panel=[];
+    for(const item of work.splice(0,16)) {
+      const {symbol,key,cik,id}=item;
+      const listing=listings.get(symbol),[identity,,ticker,exchange]=key.split('/');
+      if(!listing || ticker!==symbol || listing.identity!==identity || listing.cik!==cik ||
+          listing.exchange!==exchanges[exchange]) {d.disputed++;continue;}
+      if(errors>=3) {d.queue.push(item);continue;}
+      const bars=parseBars({data:archive(id),at:item.at},symbol)
+        .filter(b=>new Date(b.at).toISOString().startsWith(s.date));
+      let page,result;
+      try {
+        page=await minuteWindow(read,symbol);
+        result=supplementBars(bars,page,symbol);
+      } catch(error) {
+        if(['minute-price-disagreement','insufficient-minute-overlap'].includes(error.message)) {d.disputed++;errors=0;continue;}
+        errors++;
+        if((item.attempt??0)<2) d.queue.push({...item,attempt:(item.attempt??0)+1});
+        else d.unavailable++;
+        continue;
+      }
+      errors=0;
+      const run=longest(result.bars);
+      d.checked++;
+      d.added+=result.added;
+      d.bars+=result.added;
+      d.empty+=result.empty;
+      d.full+=Number(run===78);
+      d.ready+=Number(run>=61 && item.run<61);
+      d.receipts.push({symbol,id,at:item.at,detail:page.id,received:page.at,added:result.added,empty:result.empty,run});
+      panel.push({symbol,key,id:digest([id,page.id]),received:page.at,bars:result.bars});
     }
-    const run=longest(result.bars);
-    d.checked++;
-    d.added+=result.added;
-    d.bars+=result.added;
-    d.empty+=result.empty;
-    d.full+=Number(run===78);
-    d.ready+=Number(run>=61 && item.run<61);
-    d.receipts.push({symbol,id,at:item.at,detail:page.id,received:page.at,added:result.added,empty:result.empty,run});
-    panel.push({symbol,key,id:digest([id,page.id]),received:page.at,bars:result.bars});
+    if(panel.length>=6 && d.receipts.slice(-panel.length).some(p=>p.added)) {
+      const id=digest(panel.map(p=>p.id));
+      const comparison=replaySession(panel,id);
+      d.latest={id,at:Math.max(...panel.map(p=>p.received)),names:panel.length,
+        groups:comparison.groups,labels:comparison.labels};
+    }
   }
   d.retry=at+(errors>=3?30:4)*60000;
-  if(panel.length>=6 && d.receipts.slice(-panel.length).some(p=>p.added)) {
-    const id=digest(panel.map(p=>p.id));
-    const comparison=replaySession(panel,id);
-    d.latest={id,at:Math.max(...panel.map(p=>p.received)),names:panel.length,
-      groups:comparison.groups,labels:comparison.labels};
-  }
 }
 
 // Rebuild a finished legacy sweep once. Require the original exchange

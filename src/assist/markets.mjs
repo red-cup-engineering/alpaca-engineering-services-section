@@ -9,7 +9,9 @@ import { rates, snapshot, treasury } from './rates.mjs';
 import { economicReport } from '@red-cup-engineering/financial-brokerage-engine/economic-research';
 import { revenueStudy, revenueReport } from './revenue-study.mjs';
 import { fit, unit, digest } from '@red-cup-engineering/financial-brokerage-engine/experiment';
-import { observe, portfolioReport } from '@red-cup-engineering/financial-brokerage-engine/portfolio';
+import { stockSearch } from './stock-search.mjs';
+import { regularWindow } from './issuer-pricing.mjs';
+import { marketFrame,seek,searchResults,observe,portfolioReport } from '@red-cup-engineering/financial-brokerage-engine/portfolio';
 
 import { rankingReport, refreshChallenger, researchHypotheses } from '@red-cup-engineering/financial-brokerage-engine/ranking';
 import { archivedStocks, issuerPanel, dailyStocks,stockReport } from './daily-stocks.mjs';
@@ -182,8 +184,25 @@ export function quotes(packet, selected, crypto) {
   }
   return out;
 }
+const cryptoPath=feed+'/v1beta3/crypto/us/latest/quotes?symbols=';
+const cryptoFrame=(page,rows)=>marketFrame(page.at,rows.map(q=>({...q,source:page.id})));
+export function cryptoHistory(earlierSamples) {
+  const frames=[];
+  for(const old of [...earlierSamples()].slice(-84)) {
+    const page=old.pages.find(p=>!p.failed && p.url.startsWith(cryptoPath));
+    if(!page) continue;
+    const data=old.decode(page);
+    let rows;
+    try {rows=quotes(data,cryptoLots(),true);} catch {continue;}
+    frames.push(cryptoFrame(page,rows));
+  }
+  return frames;
+}
+function cryptoLots() {
+  return new Map(Object.entries(lots).map(([symbol,lot]) => [symbol + '/USD',{symbol, lot}]));
+}
 async function sample({ read, state, catalog, feeds, research, at, earlierSamples, archive }) {
-  const result = { crypto:state?.crypto ?? null, stocks:state?.stocks ?? null,
+  const result = { alpha:state?.alpha, crypto:state?.crypto ?? null, stocks:state?.stocks ?? null,
     equityFeed:'No deployment stock feed', gaps:[] };
   async function collect(stream, work) {
     try { result[stream] = await work(); }
@@ -226,9 +245,11 @@ async function sample({ read, state, catalog, feeds, research, at, earlierSample
   if (feeds.equities && catalog)
     result.issuers = await issuerReturns(state?.issuers,catalog,at,read);
   await collect('crypto',async () => {
-    const crypto = new Map(Object.entries(lots).map(([symbol,lot]) => [symbol + '/USD',{symbol, lot}]));
-    const response = await packet(feed + '/v1beta3/crypto/us/latest/quotes?symbols=' + [...crypto.keys()].join(','));
-    return observe(state?.crypto, quotes(response.data,crypto,true), response.at,true,
+    const crypto=cryptoLots();
+    const response=await packet(cryptoPath+[...crypto.keys()].join(','));
+    const rows=quotes(response.data,crypto,true);
+    if(feeds.usBars && earlierSamples) result.alpha=await seek(state?.alpha,'crypto',cryptoFrame(response,rows),()=>cryptoHistory(earlierSamples));
+    return observe(state?.crypto, rows, response.at,true,
       { ...research,stream:'crypto' });
   });
   result.settlements = await settlementPrices(state?.settlements,at,read);
@@ -266,7 +287,8 @@ async function sample({ read, state, catalog, feeds, research, at, earlierSample
     result.currentStocks=await currentStocks(state?.currentStocks,at,universe,result.daily,read);
     result.us=await usBars(recoverSweep(state?.us,earlierSamples,at),at,universe,result.daily,read,
       sheet=>observeLiquidity(result.investigations,barChanges(sheet)));
-    await deepen(result.us,at,universe,read,archive);
+    result.stockAlpha=await stockSearch(state?.stockAlpha,at,universe,result.daily,read,earlierSamples);
+    await deepen(result.us,at,universe,read,archive,regularWindow(at)?16:208);
     if (result.us.failed) result.gaps.push({stream:'US five-minute bars',reason:result.us.failed+' unavailable',retryAfter:result.us.retry});
   }
   if (feeds.intraday) {
@@ -282,7 +304,7 @@ async function sample({ read, state, catalog, feeds, research, at, earlierSample
   return result;
 }
 function report({ catalog, state }) {
-  return { title: 'Operating margin research', coverage: { listed: catalog?.listed ?? 0, comparable: catalog?.comparable ?? 0, eligible: catalog?.rows.length ?? 0,
+  return { title: 'Operating margin research', alpha:[state?.stockAlpha,state?.alpha].map(searchResults).filter(Boolean), coverage: { listed: catalog?.listed ?? 0, comparable: catalog?.comparable ?? 0, eligible: catalog?.rows.length ?? 0,
     quarters: catalog?.periods.length ?? 0, feedGaps:state?.gaps ?? [], crypto: state?.crypto?.available ?? 0 },
     panel: catalog && [...new Map([...catalog.rows.slice(0,50), ...catalog.rows.slice(-50)]
       .filter(r=>/^[A-Z]{1,5}$/u.test(r.symbol) && r.symbol!=='SPY')

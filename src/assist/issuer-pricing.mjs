@@ -45,7 +45,7 @@ export function quote(page,symbol,rule) {
     Number.isSafeInteger(buySize)&&Number.isSafeInteger(sellSize)&&Math.min(buySize,sellSize)>0);
   return {rule,source:page.id,at:page.at,bid,ask,buySize,sellSize,traded,session,quoted};
 }
-const getQuote=async(read,symbol,rule)=>quote(await read(pricingOrigin+'/api/quote/'+symbol+'/info?assetclass=stocks'),symbol,rule);
+export const getQuote=async(read,symbol,rule)=>quote(await read(pricingOrigin+'/api/quote/'+symbol+'/info?assetclass=stocks'),symbol,rule);
 
 export function consensus(page,symbol) {
   const data=page.data?.data,r=data?.quarterlyForecast?.rows?.[0];
