@@ -1,4 +1,5 @@
 import {unit} from '@red-cup-engineering/financial-brokerage-engine/experiment';
+import {exchanges} from './daily-stocks.mjs';
 import {announcements,filingEvents} from './information.mjs';
 import {getQuote,regularWindow} from './issuer-pricing.mjs';
 
@@ -36,27 +37,57 @@ export function cryptoDepth(b,lot) {
   if(one) return {buy:{...one,large:quote(10)}};
 }
 
-// Hypotheses about generator margins, utility demand and rate exposure,
-// retail spending and household fuel costs. Bind issuer and ticker together.
-const exposure={
-  Texas:[[1692819,'VST'],[1013871,'NRG']],NewYork:[[1047862,'ED']],
-  Rates:[[1047862,'ED']],Fuel:[[6201,'AAL'],[27904,'DAL']],
-  Jobs:[[104169,'WMT']],Inflation:[[27419,'TGT']]
-};
-
-export function stockExposure(asset,catalog) {
-  for(const [cik,symbol] of exposure[asset]) {
-    const candidates=catalog.rows.filter(r=>r.cik===cik || r.symbol===symbol);
-    const r=candidates[0];
-    if(candidates.length===1 && r.cik===cik && r.symbol===symbol && r.identity)
-      return {asset,cik,symbol,rule:r.identity,stock:true};
+// Reuse the same listing and fund identity join as the scheduled issuer study.
+export function stockUniverse(catalog,state,at) {
+  const sectors=new Map(state.daily?.sectors);
+  const issuers=new Map(),listings=new Map();
+  for(const r of catalog.rows) {
+    issuers.set(r.cik,issuers.has(r.cik)?null:r);
+    listings.set(r.symbol,listings.has(r.symbol)?null:r);
   }
+  const documents=new Map();
+  for(const q of state.investigations?.pending??[]) {
+    const d=q.document;
+    if(!d?.source || !(d.received<=at)) continue;
+    documents.set(q.cik,(d.drivers??[]).map(p=>({text:[p.name,p.channel,p.quote].join(' '),source:d.source})));
+  }
+  for(const edge of state.investigations?.network?.links??[]) {
+    if(!edge.source || !edge.quote || !(edge.traced<=at)) continue;
+    for(const cik of [edge.owner,edge.cik]) {
+      const claims=documents.get(cik)??[];
+      claims.push({source:edge.source,text:edge.quote});
+      documents.set(cik,claims);
+    }
+  }
+  const result=[];
+  const panel=state.daily?.issuers;
+  if(!panel || panel.received>at || at-panel.received>5*86400000) return result;
+  for(const [key,price] of panel.study.previous) {
+    const [identity,figi,symbol,mic]=key.split('/');
+    const r=listings.get(symbol);
+    if(!r || issuers.get(r.cik)!==r || !identity || identity!==r.identity || !(r.observedAt<=at) ||
+      exchanges[mic]!==r.exchange || !/^[A-Z][A-Z.]{0,5}$/u.test(symbol)) continue;
+    const sector=sectors.get([figi,symbol,mic].join('/'));
+    if(!sector || !(price>0)) continue;
+    result.push({symbol,key,rule:identity,cik:r.cik,previous:price*10000,sector,
+      subject:r.name,passages:documents.get(r.cik)??[]});
+  }
+  return result;
 }
 
 export function alpacaEvents(feed,lots) {
   return {
-    async select(asset,read,release,catalog) {
-      if(release) return stockExposure(asset,catalog);
+    universe:stockUniverse,
+    changes(candidates,liquidity) {
+      const rules=new Map(candidates.map(r=>[r.symbol,r.rule]));
+      return liquidity.filter(q=>q.session==='regular' && rules.has(q.key))
+        .map(q=>[rules.get(q.key),q.at,300000,q.bps]);
+    },
+    async select(asset,read,candidate) {
+      if(candidate) {
+        const {symbol,rule,cik,previous}=candidate;
+        return {asset,symbol,rule,cik,previous,stock:true};
+      }
       const symbol=asset+'/USD',lot=lots[asset];
       return {asset,symbol,rule:symbol+':'+lot,lot};
     },
