@@ -1,4 +1,6 @@
-import {unit} from '@red-cup-engineering/financial-brokerage-engine/experiment';
+import {barChanges,parseBars,barOrigin} from './us-bars.mjs';
+import {chartOrigin} from '@red-cup-engineering/financial-brokerage-engine/bars';
+import {digest,unit} from '@red-cup-engineering/financial-brokerage-engine/experiment';
 import {exchanges} from './daily-stocks.mjs';
 import {announcements,filingEvents} from './information.mjs';
 import {getQuote,regularWindow} from './issuer-pricing.mjs';
@@ -38,7 +40,15 @@ export function cryptoDepth(b,lot) {
 }
 
 // Reuse the same listing and fund identity join as the scheduled issuer study.
-export function stockUniverse(catalog,state,at) {
+// Reuse the same exchange directory as the intraday sweep. Requiring an
+// earnings forecast excluded companies that already had validated bars.
+export function stockUniverse(catalog,state,at,load) {
+  const directory=state.investigations?.network?.directory;
+  if(load && directory?.received<=at && at<directory.expires) {
+    catalog={rows:load(directory.id).data.map(([cik,name,symbol,exchange])=>({
+      cik,name,symbol,exchange,identity:digest([cik,symbol,exchange]),observedAt:directory.received
+    }))};
+  }
   const sectors=new Map(state.daily?.sectors);
   const issuers=new Map(),listings=new Map();
   for(const r of catalog.rows) {
@@ -49,7 +59,7 @@ export function stockUniverse(catalog,state,at) {
   for(const q of state.investigations?.pending??[]) {
     const d=q.document;
     if(!d?.source || !(d.received<=at)) continue;
-    documents.set(q.cik,(d.drivers??[]).map(p=>({text:[p.name,p.channel,p.quote].join(' '),source:d.source})));
+    documents.set(q.cik,(d.drivers??[]).map(p=>({channel:p.channel,text:[p.name,p.channel,p.quote].join(' '),source:d.source})));
   }
   for(const edge of state.investigations?.network?.links??[]) {
     if(!edge.source || !edge.quote || !(edge.traced<=at)) continue;
@@ -60,29 +70,55 @@ export function stockUniverse(catalog,state,at) {
     }
   }
   const result=[];
-  const panel=state.daily?.issuers;
+  const panel=state.daily?.study?.previous?state.daily:state.daily?.issuers;
   if(!panel || panel.received>at || at-panel.received>5*86400000) return result;
   for(const [key,price] of panel.study.previous) {
-    const [identity,figi,symbol,mic]=key.split('/');
+    const [identity,figi,symbol,mic]=(panel===state.daily?'/'+key:key).split('/');
     const r=listings.get(symbol);
-    if(!r || issuers.get(r.cik)!==r || !identity || identity!==r.identity || !(r.observedAt<=at) ||
+    if(!r?.identity || !Number.isSafeInteger(r.cik) || issuers.get(r.cik)!==r ||
+      (panel!==state.daily && identity!==r.identity) || !(r.observedAt<=at) ||
       exchanges[mic]!==r.exchange || !/^[A-Z][A-Z.]{0,5}$/u.test(symbol)) continue;
     const sector=sectors.get([figi,symbol,mic].join('/'));
     if(!sector || !(price>0)) continue;
-    result.push({symbol,key,rule:identity,cik:r.cik,previous:price*10000,sector,
+    result.push({symbol,key:panel===state.daily?r.identity+'/'+key:key,rule:r.identity,cik:r.cik,previous:price*10000,markDay:Math.floor(Date.parse(panel.date)/86400000),sector,
       subject:r.name,passages:documents.get(r.cik)??[]});
   }
   return result;
 }
 
+// Only completed, validated bars from the scheduled sweep. Sample several
+// independently collected batches without expanding the worker's hot tail.
+export function archiveChanges(candidates,sample,load) {
+  const names=new Map(candidates.map(c=>[c.symbol,c])),rows=[],seen=new Set();
+  for(const page of sample.pages) {
+    if(page.failed || !page.id || !page.url || page.at>sample.time) continue;
+    const url=new URL(page.url);
+    const symbol=url.origin===barOrigin && url.pathname==='/api/analysis/technical' &&
+      url.searchParams.get('interval')==='5m'?url.searchParams.get('symbol'):
+      url.origin===chartOrigin && url.pathname.startsWith('/v8/finance/chart/') &&
+      url.searchParams.get('interval')==='5m'?url.pathname.split('/').at(-1):null;
+    const candidate=names.get(symbol);
+    if(!candidate || seen.has(symbol)) continue;
+    const data=load(page.id);
+    let bars;
+    try {bars=parseBars({data,at:page.at},symbol);} catch {continue;}
+    const end=bars.at(-1);
+    if(!end) continue;
+    const day=Math.floor(end.at/86400000);
+    if(end.slot===77 && day===candidate.markDay && Math.abs(end.close*1e6/candidate.previous-1)>.03) continue;
+    const changes=barChanges({symbol,id:page.id,bars:bars.filter(b=>Math.floor(b.at/86400000)===day)});
+    if(!changes.length) continue;
+    seen.add(symbol);
+    for(const q of changes) rows.push([candidate.rule,q.at,300000,q.bps]);
+    if(seen.size>=32) break;
+  }
+  return rows;
+}
+
 export function alpacaEvents(feed,lots) {
   return {
     universe:stockUniverse,
-    changes(candidates,liquidity) {
-      const rules=new Map(candidates.map(r=>[r.symbol,r.rule]));
-      return liquidity.filter(q=>q.session==='regular' && rules.has(q.key))
-        .map(q=>[rules.get(q.key),q.at,300000,q.bps]);
-    },
+    archiveChanges,
     async select(asset,read,candidate) {
       if(candidate) {
         const {symbol,rule,cik,previous}=candidate;
