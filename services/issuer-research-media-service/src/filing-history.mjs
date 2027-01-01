@@ -117,3 +117,54 @@ export function statementPanel(page,cik,filing,wanted) {
   }
   return {fields,events:history.slice(4).map(({id,available,at,growth})=>({id,available,at,growth}))};
 }
+
+// Reuse the accession and Q4 rules for both the historical search and
+// the later directed concept read. A balance is never added over a year.
+function series(list,rows,at,stock) {
+  if(!stock) return amounts(list,rows,at);
+  const map=balance(list,at);
+  return rows.map(r=>map.get(r.id));
+}
+
+export function operatingHistory(page,q) {
+  const all=reports(page,q.cik);
+  const end=all.findIndex(r=>r.id===q.filing);
+  if(end<17 || end!==all.length-1) return;
+  const rows=all.slice(Math.max(0,end-24));
+  if(rows.at(-4).id!==q.baseId || rows.at(-4).sales!==q.base ||
+     rows.some((r,i)=>i && (r.available<=rows[i-1].available ||
+       Math.abs((r.at-rows[i-1].at)/day-91)>18 || i>=4 && r.base!==rows[i-4].id))) return;
+  const gaap=page.data.facts['us-gaap'];
+  const shares=balance(gaap.CommonStockSharesOutstanding?.units?.shares,page.at).get(q.filing);
+  const fields=[];
+  for(const [tag,f] of Object.entries(gaap)) {
+    if(!/^[A-Z][A-Za-z0-9]{2,130}$/u.test(tag) || tags.includes(tag)) continue;
+    // Allow measured output as well as working capital, capacity and
+    // expenses. Exclude share counts as a proxy for physical production.
+    for(const [unit,list] of Object.entries(f.units??{})) {
+      if(!Array.isArray(list) || list.length<rows.length-5) continue;
+      const physical=/^(barrels|tons|tonnes|kg|gallons|MWh|units|customers|subscribers|employees)$/iu.test(unit);
+      if(!physical && !(unit==='USD' &&
+        /Inventory|Receivable|Payable|ContractWithCustomerLiability|DeferredRevenue|PropertyPlantAndEquipment|CostOf|Expense|GrossProfit|OperatingIncomeLoss|Assets$|Backlog/u.test(tag))) continue;
+      const stock=balance(list,page.at).has(rows.at(-6).id);
+      const values=series(list,rows,page.at,stock);
+      if(!values.slice(0,-5).every(n=>n>0)) continue;
+      fields.push({tag,unit,stock,values});
+    }
+  }
+  const profit=amounts(gaap.OperatingIncomeLoss?.units?.USD??[],rows,page.at);
+  return {rows,shares,profit,fields};
+}
+
+export function conceptURL(cik,tag) {
+  valid(Number.isSafeInteger(cik) && cik>0 && cik<1e10 && /^[A-Z][A-Za-z0-9]{2,130}$/u.test(tag));
+  return 'https://data.sec.gov/api/xbrl/companyconcept/CIK'+String(cik).padStart(10,'0')+'/us-gaap/'+tag+'.json';
+}
+
+export function confirmConcept(page,cik,field,rows) {
+  const {data,at}=page;
+  valid(Number(data.cik)===cik && data.taxonomy==='us-gaap' && data.tag===field.tag);
+  const values=series(data.units[field.unit],rows,at,field.stock);
+  valid(values.every((x,i)=>x>0 && x===field.values[i]));
+  return values.at(-1);
+}
