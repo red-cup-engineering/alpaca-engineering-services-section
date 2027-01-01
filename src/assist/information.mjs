@@ -45,7 +45,7 @@ export async function cryptoSignals(previous,lots,feed,read) {
   return {signals,status};
 }
 
-const announcements='https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K&owner=exclude&count=100&output=atom';
+export const announcements='https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K&owner=exclude&count=100&output=atom';
 const day=86400000;
 export function filingEvents(page,catalog) {
   const listings=new Map(),events=[];

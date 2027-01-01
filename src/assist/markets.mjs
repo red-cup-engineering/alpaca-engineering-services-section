@@ -24,6 +24,7 @@ import { settlementPrices } from './settlement-prices.mjs';
 import { issuerReturns } from './issuer-returns.mjs';
 import { advanceMargins, marginReport } from './margin-search.mjs';
 
+import { alpacaEvents } from './events.mjs';
 const sec = 'https://data.sec.gov', feed = 'https://data.alpaca.markets';
 const revenue = ['RevenueFromContractWithCustomerExcludingAssessedTax','Revenues'];
 const income = 'OperatingIncomeLoss';
@@ -330,7 +331,7 @@ function report({ catalog, state }) {
     laggards: catalog?.rows.slice(-12).reverse(), equityFeed: state?.equityFeed,
     portfolios: { crypto: portfolioReport(state?.crypto), stocks: portfolioReport(state?.stocks) } };
 }
-export const alpacaMarkets = { id: 'alpaca', redirect:stockRedirect, timeout:url=>url.origin===kraken || url.pathname.includes('browse-edgar') || url.pathname.endsWith('/trades') ? 6500 : [volumeOrigin,catalogOrigin,philadelphia].includes(url.origin)?14000:url.pathname.startsWith('/Archives/edgar/')?16000:[chartOrigin,indexOrigin,pricingOrigin].includes(url.origin)?6500:url.origin===barOrigin ? 9000 : url.pathname.startsWith("/api/xbrl/company") ? 6500 : 30000, origins: [kraken,chartOrigin,volumeOrigin,catalogOrigin,labor,philadelphia,indexOrigin,pricingOrigin,treasury,barOrigin,sec,'https://www.sec.gov',feed,fundOrigin,...stockOrigins],
+export const alpacaMarkets = { id: 'alpaca', events:alpacaEvents(feed,lots), redirect:stockRedirect, timeout:url=>url.origin===kraken || url.pathname.includes('browse-edgar') || url.pathname.endsWith('/trades') ? 6500 : [volumeOrigin,catalogOrigin,philadelphia].includes(url.origin)?14000:url.pathname.startsWith('/Archives/edgar/')?16000:[chartOrigin,indexOrigin,pricingOrigin].includes(url.origin)?6500:url.origin===barOrigin ? 9000 : url.pathname.startsWith("/api/xbrl/company") ? 6500 : 30000, origins: [kraken,chartOrigin,volumeOrigin,catalogOrigin,labor,philadelphia,indexOrigin,pricingOrigin,treasury,barOrigin,sec,'https://www.sec.gov',feed,fundOrigin,...stockOrigins],
   refresh: 86400000, needsDiscovery:catalog => !catalog.margins ||
     !catalog.rows?.length || catalog.rows.some(r=>!r.identity || !Number.isSafeInteger(r.observedAt)),
   discover, sample, report };
