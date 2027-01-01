@@ -1,5 +1,5 @@
 import {barChanges,parseBars,barOrigin} from './us-bars.mjs';
-import {chartOrigin} from '@red-cup-engineering/financial-brokerage-engine/bars';
+import {chartOrigin,chartWindow} from '@red-cup-engineering/financial-brokerage-engine/bars';
 import {digest,unit} from '@red-cup-engineering/financial-brokerage-engine/experiment';
 import {exchanges} from './daily-stocks.mjs';
 import {announcements,filingEvents} from './information.mjs';
@@ -102,23 +102,41 @@ export function archiveChanges(candidates,sample,load) {
     const data=load(page.id);
     let bars;
     try {bars=parseBars({data,at:page.at},symbol);} catch {continue;}
-    const end=bars.at(-1);
-    if(!end) continue;
-    const day=Math.floor(end.at/86400000);
-    if(end.slot===77 && day===candidate.markDay && Math.abs(end.close*1e6/candidate.previous-1)>.03) continue;
-    const changes=barChanges({symbol,id:page.id,bars:bars.filter(b=>Math.floor(b.at/86400000)===day)});
+    const changes=intervals(candidate,bars);
     if(!changes.length) continue;
     seen.add(symbol);
-    for(const q of changes) rows.push([candidate.rule,q.at,300000,q.bps]);
+    rows.push(...changes);
     if(seen.size>=32) break;
   }
   return rows;
 }
 
+// The scheduled study keeps its original cohort. Fill unrepresented
+// listings independently for discovery, using the same bar validator.
+export async function missingPrices(candidate,read) {
+  const {symbol,rule}=candidate;
+  const sheet=await chartWindow(read,symbol);
+  const day=Math.floor(sheet.bars.at(-1).at/86400000);
+  if(day<candidate.markDay || sheet.received-sheet.bars.at(-1).at>5*86400000)
+    throw Error('Stale price history');
+  const rows=intervals(candidate,sheet.bars);
+  if(!rows.length) throw Error('No continuous price pairs');
+  return {id:digest([rule,sheet.id]),at:sheet.received,rows,page:sheet.id,symbol};
+}
+
+function intervals(candidate,bars) {
+  const end=bars.at(-1);
+  if(!end) return [];
+  const day=Math.floor(end.at/86400000);
+  if(end.slot===77 && day===candidate.markDay && Math.abs(end.close*1e6/candidate.previous-1)>.03) return [];
+  const changes=barChanges({symbol:candidate.symbol,bars:bars.filter(b=>Math.floor(b.at/86400000)===day)});
+  return changes.map(q=>[candidate.rule,q.at,300000,q.bps]);
+}
+
 export function alpacaEvents(feed,lots) {
   return {
     universe:stockUniverse,
-    archiveChanges,
+    archiveChanges,missingPrices,
     async select(asset,read,candidate) {
       if(candidate) {
         const {symbol,rule,cik,previous}=candidate;
