@@ -2,7 +2,7 @@ import { marketFrame, seek } from '@red-cup-engineering/financial-brokerage-engi
 import { unit } from '@red-cup-engineering/financial-brokerage-engine/experiment';
 import { chartOrigin } from '@red-cup-engineering/financial-brokerage-engine/bars';
 import { barOrigin, matchedListings, parseBars } from './us-bars.mjs';
-import { getQuote, regularWindow } from './issuer-pricing.mjs';
+import { getQuote, regularWindow, easternParts } from './issuer-pricing.mjs';
 
 // Only the historical screen uses traded closes. The roster is fixed
 // before screening. Live entries and exits require a fresh two-sided book.
@@ -24,19 +24,22 @@ export function stockHistory(earlierSamples,roster,at) {
         const price=Math.round(b.close*unit);
         if(!frames.has(b.at)) frames.set(b.at,[]);
         frames.get(b.at).push({symbol,rule:r.key,group:r.cik,source:p.id,time:b.at,
-          ask:price,bid:price,buySize:1,sellSize:1,fee:Math.ceil(price/400)});
+          close:b.at+(77-b.slot)*300000,ask:price,bid:price,buySize:1,sellSize:1,fee:Math.ceil(price/400)});
       }
       wanted.delete(symbol);
     }
   }
-  return [...frames].filter(([,rows])=>rows.length>=4).sort(([a],[b])=>a-b).slice(-84)
+  return [...frames].filter(([,rows])=>rows.length>=4).sort(([a],[b])=>a-b).slice(-234)
     .map(([time,rows])=>marketFrame(time,rows,true));
 }
 
 export async function stockSearch(prior,at,catalog,daily,read,earlierSamples) {
-  if(!earlierSamples || (!regularWindow(at) && prior?.active && !prior.pending)) return prior;
+  if(!earlierSamples || (!regularWindow(at) && prior?.active?.rule.range!==undefined && !prior.pending)) return prior;
   const listings=matchedListings(catalog,daily);
-  const roster=prior?.active?prior.roster:listings.slice(0,16);
+  // A trial keeps its book. A new search advances through the fund
+  // without choosing a cohort by its subsequent screen return.
+  let offset=(prior?.offset??0)%Math.max(1,listings.length);
+  let roster=prior?.roster??[];
   const rows=[];
   let received=at;
   if(regularWindow(at)) {
@@ -46,11 +49,19 @@ export async function stockSearch(prior,at,catalog,daily,read,earlierSamples) {
       try {q=await getQuote(read,r.symbol,r.key);} catch {continue;}
       if(!q?.quoted) continue;
       received=Math.max(received,q.at);
-      rows.push({...q,symbol:r.symbol,group:r.cik,time:q.traded,fee:Math.ceil(q.ask/400)});
+      const local=easternParts(q.at);
+      const close=q.at+(960-60*Number(local.hour)-Number(local.minute))*60000-q.at%60000;
+      rows.push({...q,symbol:r.symbol,group:r.cik,time:q.traded,close,fee:Math.ceil(q.ask/400)});
     }
   }
-  const next=await seek(prior,'stocks',marketFrame(received,rows),()=>stockHistory(earlierSamples,roster,at));
-  if(!next.active && !regularWindow(at)) next.retry=at+3600000;
+  const next=await seek(prior,'stocks',marketFrame(received,rows),()=>{
+    roster=listings.slice(offset,offset+16);
+    if(roster.length<16) roster=roster.concat(listings.slice(0,Math.min(offset,16-roster.length)));
+    offset=listings.length?(offset+roster.length)%listings.length:0;
+    return stockHistory(earlierSamples,roster,at);
+  });
+  if(!next.active && listings.length>16) next.retry=Math.min(next.retry,at+300000);
+  next.offset=offset;
   next.roster=roster;
   return next;
 }

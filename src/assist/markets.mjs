@@ -188,7 +188,7 @@ const cryptoPath=feed+'/v1beta3/crypto/us/latest/quotes?symbols=';
 const cryptoFrame=(page,rows)=>marketFrame(page.at,rows.map(q=>({...q,source:page.id})));
 export function cryptoHistory(earlierSamples) {
   const frames=[];
-  for(const old of [...earlierSamples()].slice(-84)) {
+  for(const old of [...earlierSamples('search')].slice(-252)) {
     const page=old.pages.find(p=>!p.failed && p.url.startsWith(cryptoPath));
     if(!page) continue;
     const data=old.decode(page);
