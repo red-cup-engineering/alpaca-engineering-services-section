@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { equityStudy as adapter } from '../../src/assist/equity-study.mjs';
 import { researchTick, researchReport, verifyResearch } from '@red-cup-engineering/financial-brokerage-engine/research';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { readBlob } from '@red-cup-engineering/financial-brokerage-engine/journal';
+import { readBlob } from '@red-cup-engineering/semiotic-eavt-engineering-services-section/journal';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
