@@ -58,6 +58,7 @@
     "url": "git+https://github.com/red-cup-engineering/alpaca-engineering-services-section.git"
   },
   "exports": {
+    "./assist/public": "./src/assist/public.mjs",
     "./assist": "./src/assist/configuration.mjs",
     ".": "./src/contract-kernel.mjs",
     "./market-runtime": "./src/market-runtime.mjs",
